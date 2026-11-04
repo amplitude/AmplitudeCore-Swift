@@ -25,24 +25,12 @@ module.exports = {
         {
           "replacements": [
             {
-              "files": ["Package.swift", "Package@swift-5.9.swift", "Package@swift-6.2.swift", "Package@swift-6.4.swift"],
+              "files": ["Package.swift", "Package@swift-6.4.swift"],
               "from": "https://github.com/amplitude/AmplitudeCore-Swift/releases/download/v.*/AmplitudeCore",
               "to": "https://github.com/amplitude/AmplitudeCore-Swift/releases/download/v${nextRelease.version}/AmplitudeCore",
               "results": [
                 {
                   "file": "Package.swift",
-                  "hasChanged": true,
-                  "numMatches": 2,
-                  "numReplacements": 2
-                },
-                {
-                  "file": "Package@swift-5.9.swift",
-                  "hasChanged": true,
-                  "numMatches": 2,
-                  "numReplacements": 2
-                },
-                {
-                  "file": "Package@swift-6.2.swift",
                   "hasChanged": true,
                   "numMatches": 2,
                   "numReplacements": 2
@@ -77,7 +65,7 @@ module.exports = {
         "prepareCmd": "cat docs/Carthage/AmplitudeCore.json | jq --arg RELEASE '${nextRelease.version}' '. + {$RELEASE: \"https://github.com/amplitude/AmplitudeCore-Swift/releases/download/v\\($RELEASE)/AmplitudeCore.zip\"}' > docs/Carthage/AmplitudeCore.json.tmp && mv docs/Carthage/AmplitudeCore.json.tmp docs/Carthage/AmplitudeCore.json"
       }],
       ["@semantic-release/git", {
-        "assets": ["CHANGELOG.md", "Package.swift", "Package@swift-5.9.swift", "Package@swift-6.2.swift", "Package@swift-6.4.swift", "docs/Carthage/AmplitudeCore.json", "Sources/AmplitudeCore/Constants.swift"],
+        "assets": ["CHANGELOG.md", "Package.swift", "Package@swift-6.4.swift", "docs/Carthage/AmplitudeCore.json", "Sources/AmplitudeCore/Constants.swift"],
         "message": "chore(release): ${nextRelease.version} [skip ci]\n\n${nextRelease.notes}"
       }],
     ],
