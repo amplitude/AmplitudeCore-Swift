@@ -20,7 +20,9 @@ public actor RemoteConfigClient: NSObject {
         // Recieve all config updates as they occur
         case all
 
-        // Waits for a remote response until the given timeout, then return a cached copy, if available.
+        /// Delivers persisted config fetched within the last 15 minutes with source `.cache`,
+        /// without making a network request. Otherwise, waits up to the given timeout
+        /// for a remote response and falls back to cached config if available.
         case waitForRemote(timeout: TimeInterval = 3)
     }
 
@@ -175,7 +177,7 @@ public actor RemoteConfigClient: NSObject {
      - Parameters:
         - key: A String containing a series of period delimited keys to filter the returned config. Ie, {a: {b: {c: ...}}} would return {b: {c: ...} for "a" or {c: ...} for "a.b"
         - deliveryMode: How the initial callback is sent. See ``RemoteConfigClient/DeliveryMode`` for more details.
-        - callback: A block that will be called when remote config is fetched.
+        - callback: A block that receives config updates from the cache or the server.
      - Returns: A token that can be used to unsubscribe from updates
      */
     @discardableResult
