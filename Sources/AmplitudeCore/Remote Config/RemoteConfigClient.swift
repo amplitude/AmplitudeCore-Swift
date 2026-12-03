@@ -495,7 +495,7 @@ final class RemoteConfigUserDefaultsStorage: RemoteConfigStorage, @unchecked Sen
         // A different project or server zone must never inherit a cached fetch's cooldown.
         // Legacy unscoped caches cannot establish ownership and are not reused here.
         if let apiKey {
-            suiteName += ".\(serverZone.rawValue).\(Data(apiKey.utf8).base64EncodedString())"
+            suiteName += ".\(serverZone.rawValue).\(apiKey)"
         }
         userDefaults = UserDefaults(suiteName: suiteName)
     }

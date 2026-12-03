@@ -15,7 +15,7 @@ final class RemoteConfigPersistedThrottleTests: XCTestCase {
     override func tearDown() {
         for key in [RemoteConfigTests.apiKey, "other-key"] {
             for zone in [ServerZone.US, .EU] {
-                let suite = "com.amplitude.remoteconfig.cache.\(instanceName!).\(zone.rawValue).\(Data(key.utf8).base64EncodedString())"
+                let suite = "com.amplitude.remoteconfig.cache.\(instanceName!).\(zone.rawValue).\(key)"
                 UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite)
             }
         }
