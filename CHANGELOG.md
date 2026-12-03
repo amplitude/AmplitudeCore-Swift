@@ -1,3 +1,25 @@
+## [1.6.2](https://github.com/amplitude/AmplitudeCore-Swift/compare/v1.6.1...v1.6.2) (2026-12-03)
+
+
+### Build System
+
+* require Xcode 26 and Swift tools 6.2 ([#123](https://github.com/amplitude/AmplitudeCore-Swift/issues/123)) ([13adb11](https://github.com/amplitude/AmplitudeCore-Swift/commit/13adb116c3392446c582934835829783f73cbb9e))
+
+
+### BREAKING CHANGES
+
+* SwiftPM consumers require Swift tools 6.2 or later; the iOS and tvOS deployment minimums are now 12.0.
+
+* ci: test two OS generations on macOS 15 and 26 runners
+
+* ci: use preinstalled Apple platform components
+
+* ci: install only missing Xcode 26 platforms
+
+* ci: initialize simulator discovery after selecting Xcode
+
+* ci: initialize simulators before platform downloads
+
 ## [1.6.1](https://github.com/amplitude/AmplitudeCore-Swift/compare/v1.6.0...v1.6.1) (2026-10-31)
 
 
