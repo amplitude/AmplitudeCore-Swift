@@ -842,6 +842,49 @@ final class DiagnosticsClientTests: XCTestCase {
         await newSession.stopFlushTimer()
     }
 
+    func testUnreadablePreviousSessionIsUploadedByALaterFlush() async throws {
+        let previousTimestamp = Date().timeIntervalSince1970 - 3600
+        await writePreviousSession(instanceName: testInstanceName, sessionStartAt: previousTimestamp) { storage in
+            await storage.increment(name: "locked_counter", size: 7)
+        }
+
+        let countersPath = try Storage.rootDirectoryURL(fileManager: .default, createIfNeeded: true)
+            .appendingPathComponent("com.amplitude.diagnostics", isDirectory: true)
+            .appendingPathComponent(testInstanceName.fnv1a64String(), isDirectory: true)
+            .appendingPathComponent(String(previousTimestamp), isDirectory: true)
+            .appendingPathComponent("counters.json").path
+        let fileManager = FileManager.default
+        try fileManager.setAttributes([.posixPermissions: 0o000], ofItemAtPath: countersPath)
+        defer { try? fileManager.setAttributes([.posixPermissions: 0o644], ofItemAtPath: countersPath) }
+
+        var uploadedCounters: [[String: Double]] = []
+        httpClient.responseHandler = { request in
+            if let body = request.httpBody,
+               let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
+               let counters = json["counters"] as? [String: Double] {
+                uploadedCounters.append(counters)
+            }
+            return TestDiagnosticsHandler.successResponseHandler()(request)
+        }
+
+        let client = DiagnosticsClient(
+            apiKey: Self.testApiKey,
+            instanceName: testInstanceName,
+            enabled: true,
+            sampleRate: 1.0,
+            remoteConfigClient: nil,
+            httpClient: httpClient
+        )
+        await client.initializationTask?.value
+        XCTAssertFalse(uploadedCounters.contains { $0["locked_counter"] != nil })
+
+        try fileManager.setAttributes([.posixPermissions: 0o644], ofItemAtPath: countersPath)
+        await client.flush()
+        XCTAssertTrue(uploadedCounters.contains { $0["locked_counter"] == 7 })
+
+        await client.stopFlushTimer()
+    }
+
     func testPreviousSessionDataClearedAfterUpload() async throws {
 
         let uploadExpectation = XCTestExpectation(description: "Historic data uploaded")

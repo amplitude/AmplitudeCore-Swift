@@ -981,9 +981,12 @@ final class DiagnosticsStorageTests: XCTestCase {
         for fileName in ["tags.json", "counters.json", "histograms.json", "events.log"] {
             let path = sessionDirectory.appendingPathComponent(fileName).path
             let attributes = try FileManager.default.attributesOfItem(atPath: path)
-            guard let protection = attributes[.protectionKey] as? FileProtectionType else {
+            let protection = attributes[.protectionKey] as? FileProtectionType
+            #if targetEnvironment(simulator)
+            if protection == nil {
                 throw XCTSkip("The simulator does not report file protection")
             }
+            #endif
             XCTAssertEqual(protection, .completeUnlessOpen, fileName)
         }
         #endif
