@@ -178,6 +178,7 @@ public actor DiagnosticsClient: CoreDiagnostics {
         // Ensure the basic tags (device, environment, …) have landed in storage
         // before dumping, so early flushes never upload untagged snapshots.
         await basicTagsTask?.value
+        await flushPreviousSessions()
         guard shouldTrack, let snapshot = await storage.dumpAndClearCurrentSession() else { return }
         await uploadSnapshot(snapshot)
     }
@@ -304,6 +305,8 @@ public actor DiagnosticsClient: CoreDiagnostics {
         didFlushPreviousSession = true
 
         let historicSnapshots = await storage.loadAndClearPreviousSessions()
+        // A session that was unreadable while the device was locked is retried on a later flush.
+        didFlushPreviousSession = await !storage.hasUnreadablePreviousSessions
 
         await withTaskGroup(of: Void.self) { group in
             for snapshot in historicSnapshots {

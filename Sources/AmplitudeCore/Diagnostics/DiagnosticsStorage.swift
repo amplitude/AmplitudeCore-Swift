@@ -27,6 +27,9 @@ actor DiagnosticsStorage {
 
     var shouldStore: Bool = false
 
+    /// Whether the last `loadAndClearPreviousSessions()` left behind a session it could not read.
+    private(set) var hasUnreadablePreviousSessions = false
+
     private var persistenceTask: Task<Void, Never>?
 
     private static let storagePrefix: String = "com.amplitude.diagnostics"
@@ -186,6 +189,7 @@ actor DiagnosticsStorage {
     /// - Returns: Array of diagnostic snapshots from previous sessions
     func loadAndClearPreviousSessions() -> [DiagnosticsSnapshot] {
         var snapshots: [DiagnosticsSnapshot] = []
+        hasUnreadablePreviousSessions = false
 
         do {
             let fileManager = FileManager.default
@@ -230,6 +234,7 @@ actor DiagnosticsStorage {
                     snapshot = try loadSnapshot(from: sessionDir)
                 } catch {
                     // `completeUnlessOpen` files cannot be opened while the device is locked.
+                    hasUnreadablePreviousSessions = true
                     let nsError = error as NSError
                     logger.debug(message: "DiagnosticsStorage: Keeping unreadable previous session "
                                  + "(\(nsError.domain) \(nsError.code))")
@@ -280,7 +285,7 @@ actor DiagnosticsStorage {
 
         // Load events from log files
         var events: [DiagnosticsEvent] = []
-        for url in eventLogFileURLs(in: directory) {
+        for url in try eventLogFileURLs(in: directory) {
             guard let data = try readIfExists(url),
                   let eventsData = String(data: data, encoding: .utf8) else {
                 continue
@@ -305,28 +310,22 @@ actor DiagnosticsStorage {
     }
 
     private func readIfExists(_ url: URL) throws -> Data? {
-        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-        return try Data(contentsOf: url)
+        do {
+            return try Data(contentsOf: url)
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            return nil
+        }
     }
 
-    private func eventLogFileURLs(in directory: URL) -> [URL] {
-        let fileManager = FileManager.default
-        let currentEventsURL = eventsFileURL(in: directory)
-
-        let contents = (try? fileManager.contentsOfDirectory(at: directory,
-                                                             includingPropertiesForKeys: nil,
-                                                             options: [.skipsHiddenFiles])) ?? []
-
+    private func eventLogFileURLs(in directory: URL) throws -> [URL] {
+        let contents = try FileManager.default.contentsOfDirectory(at: directory,
+                                                                   includingPropertiesForKeys: nil,
+                                                                   options: [.skipsHiddenFiles])
         let legacyRotatedLogs = contents.filter { url in
             let name = url.lastPathComponent
             return name.hasPrefix("events-") && name.hasSuffix(".log")
         }
-
-        var ordered: [URL] = legacyRotatedLogs
-        if fileManager.fileExists(atPath: currentEventsURL.path) {
-            ordered.append(currentEventsURL)
-        }
-        return ordered
+        return legacyRotatedLogs + [eventsFileURL(in: directory)]
     }
 
     // MARK: - Persistence
