@@ -6,9 +6,16 @@
 //
 
 @_spi(Internal)
-public enum VersionError: Error, Equatable {
+public enum VersionError: SanitizableError, Equatable {
     case invalidVersionString(String)
     case emptyVersionString
+
+    public var sanitizedDescription: String {
+        switch self {
+        case .invalidVersionString: return "VersionError: invalidVersionString"
+        case .emptyVersionString: return "VersionError: emptyVersionString"
+        }
+    }
 }
 
 @_spi(Internal)

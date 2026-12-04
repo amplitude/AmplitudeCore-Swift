@@ -45,6 +45,88 @@ final class DiagnosticsClientTests: XCTestCase {
         await storage.persistIfNeeded()
     }
 
+    func testUploadLogsCountsAndSizesWithoutPayloadResponseOrHeaders() async {
+        let logger = CapturingLogger()
+        let client = makeDiagnosticsClient(logger: logger)
+        await client.initializationTask?.value
+        await client.stopFlushTimer()
+        let snapshot = DiagnosticsSnapshot(
+            tags: ["private-tag": "private-value"], counters: ["private-counter": 2],
+            histograms: ["private-metric": HistogramStats(count: 1, min: 0, max: 1, sum: 1)],
+            events: [DiagnosticsEvent(eventName: "private-event", time: 1, eventProperties: nil)]
+        )
+        let responseBody = Data("private-response".utf8)
+        for (contentType, format) in [("text/html; charset=private-charset", "text/html"),
+                                      ("application/x-private-format", "other")] {
+            var requestBytes = 0
+            httpClient.responseHandler = { request in
+                let body = request.httpBody ?? Data()
+                requestBytes = body.count
+                XCTAssertTrue(String(decoding: body, as: UTF8.self).contains("private-value"))
+                let response = HTTPURLResponse(url: request.url!, statusCode: 413, httpVersion: nil,
+                                               headerFields: ["Content-Type": contentType])!
+                return (response, responseBody)
+            }
+            await client.uploadSnapshot(snapshot)
+            XCTAssertTrue(logger.messages.contains("DiagnosticsClient: Encoded payload (\(requestBytes) bytes, "
+                          + "tags=1, counters=1, histograms=1, events=1)"))
+            XCTAssertTrue(logger.messages.contains("DiagnosticsClient: Failed to upload diagnostics: HTTP 413 "
+                          + "(sent \(requestBytes) bytes, received \(responseBody.count) bytes, \(format))"))
+        }
+        XCTAssertFalse(logger.messages.joined().contains("private-"))
+        XCTAssertFalse(logger.messages.joined().contains(Self.testApiKey))
+    }
+
+    func testNonHTTPResponseLogsOnlyTheFailure() async {
+        let logger = CapturingLogger()
+        let client = makeDiagnosticsClient(logger: logger)
+        await client.initializationTask?.value
+        httpClient.responseHandler = { _ in
+            let response = URLResponse(url: URL(fileURLWithPath: "/private-file"), mimeType: nil,
+                                       expectedContentLength: 0, textEncodingName: nil)
+            return (response, nil)
+        }
+        await client.uploadSnapshot(DiagnosticsSnapshot(tags: [:], counters: [:], histograms: [:], events: []))
+        await client.stopFlushTimer()
+        XCTAssertTrue(logger.messages.contains("DiagnosticsClient: Expected an HTTP response"))
+        XCTAssertFalse(logger.messages.joined().contains("private-file"))
+    }
+
+    func testUploadDoesNotLogTransportErrorDescription() async {
+        let logger = CapturingLogger()
+        let client = DiagnosticsClient(apiKey: Self.testApiKey, instanceName: testInstanceName,
+                                       logger: logger, enabled: true, sampleRate: 1.0,
+                                       remoteConfigClient: nil, httpClient: SensitiveErrorHttpClient())
+        await client.initializationTask?.value
+        await client.uploadSnapshot(DiagnosticsSnapshot(tags: [:], counters: ["test": 1], histograms: [:], events: []))
+        await client.stopFlushTimer()
+        XCTAssertTrue(logger.messages.contains { $0.contains("\(NSURLErrorDomain) (\(NSURLErrorTimedOut))") })
+        XCTAssertFalse(logger.messages.joined().contains("private-error-marker"))
+    }
+
+    func testHistogramEncodingFailureReportsFieldAndMasksMetricName() async {
+        let logger = CapturingLogger()
+        let marker = "private-histogram-key"
+        let client = makeDiagnosticsClient(logger: logger)
+        await client.initializationTask?.value
+        await client.stopFlushTimer()
+        httpClient.responseHandler = { request in
+            XCTFail("An unencodable payload must not be uploaded")
+            return TestDiagnosticsHandler.successResponseHandler()(request)
+        }
+        let snapshot = DiagnosticsSnapshot(tags: ["private-tag": "private-value"], counters: [:],
+            histograms: [marker: HistogramStats(count: 1, min: 0, max: .nan, sum: 0)], events: [])
+        await client.uploadSnapshot(snapshot)
+        let messages = logger.messages.joined()
+        let prefix = "DiagnosticsClient: Failed to encode payload: EncodingError.invalidValue at "
+        // Some Foundation versions start the path at the histogram dictionary.
+        XCTAssertTrue(logger.messages.contains(prefix + "histogram.<key>.max") ||
+                      logger.messages.contains(prefix + "<key>.max"))
+        XCTAssertFalse(messages.contains(marker))
+        XCTAssertFalse(messages.contains("private-value"))
+        XCTAssertFalse(messages.contains(Self.testApiKey))
+    }
+
     // MARK: - Initialization Tests
 
     func testInitializationWithSampledIn() async throws {
@@ -1109,10 +1191,12 @@ final class DiagnosticsClientTests: XCTestCase {
 
     // MARK: - Util
 
-    private func makeDiagnosticsClient(instanceName: String? = nil) -> DiagnosticsClient {
+    private func makeDiagnosticsClient(instanceName: String? = nil,
+                                       logger: CoreLogger = OSLogger(logLevel: .error)) -> DiagnosticsClient {
         return DiagnosticsClient(
             apiKey: Self.testApiKey,
             instanceName: instanceName ?? testInstanceName,
+            logger: logger,
             enabled: true,
             sampleRate: 1.0,
             remoteConfigClient: nil,
@@ -1200,5 +1284,32 @@ extension CrashCatcher {
         createStorageDirectoryIfNeeded()
         guard let path = crashReportPath else { return }
         try? content.data(using: .utf8)?.write(to: path)
+    }
+}
+
+// Capture messages before OSLog privacy handling, including custom logger consumers.
+final class CapturingLogger: CoreLogger, @unchecked Sendable {
+    private let lock = NSLock()
+    private var captured: [String] = []
+
+    var messages: [String] {
+        lock.withLock { captured }
+    }
+
+    private func capture(_ message: String) {
+        lock.withLock { captured.append(message) }
+    }
+
+    func error(message: String) { capture(message) }
+    func warn(message: String) { capture(message) }
+    func log(message: String) { capture(message) }
+    func debug(message: String) { capture(message) }
+}
+
+@available(macOS 10.15, iOS 13.0, watchOS 6.0, tvOS 13.0, *)
+private struct SensitiveErrorHttpClient: HttpClient {
+    func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
+        throw NSError(domain: NSURLErrorDomain, code: NSURLErrorTimedOut,
+                      userInfo: [NSLocalizedDescriptionKey: "private-error-marker"])
     }
 }
