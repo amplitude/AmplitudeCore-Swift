@@ -84,17 +84,11 @@ public extension CoreDiagnostics {
 }
 
 struct DiagnosticsEvent: Codable, Sendable {
-    static let codingPathSchema: SanitizedError.CodingPathSchema = .object([
-        CodingKeys.eventName.rawValue: .value,
-        CodingKeys.time.rawValue: .value,
-        CodingKeys.eventProperties.rawValue: .dictionary(.value)
-    ])
-
     let eventName: String
     let time: TimeInterval
     let eventProperties: [String: any Sendable]?
 
-    enum CodingKeys: String, CodingKey {
+    enum CodingKeys: String, LogSafeCodingKey {
         case eventName = "event_name"
         case time
         case eventProperties = "event_properties"
@@ -129,14 +123,14 @@ struct DiagnosticsEvent: Codable, Sendable {
 }
 
 struct HistogramStats: Codable {
-    static let codingPathSchema: SanitizedError.CodingPathSchema = .object([
-        "count": .value, "min": .value, "max": .value, "sum": .value
-    ])
-
     var count: Int
     var min: Double
     var max: Double
     var sum: Double
+
+    private enum CodingKeys: String, LogSafeCodingKey {
+        case count, min, max, sum
+    }
 
     init(count: Int = 0,
          min: Double = Double.infinity,
@@ -151,14 +145,14 @@ struct HistogramStats: Codable {
 }
 
 struct HistogramResult: Codable {
-    static let codingPathSchema: SanitizedError.CodingPathSchema = .object([
-        "count": .value, "min": .value, "max": .value, "avg": .value
-    ])
-
     let count: Int
     let min: Double
     let max: Double
     let avg: Double
+
+    private enum CodingKeys: String, LogSafeCodingKey {
+        case count, min, max, avg
+    }
 }
 
 struct DiagnosticsSnapshot: Sendable {
@@ -169,15 +163,12 @@ struct DiagnosticsSnapshot: Sendable {
 }
 
 struct DiagnosticsPayload: Codable {
-    static let codingPathSchema: SanitizedError.CodingPathSchema = .object([
-        "tags": .dictionary(.value),
-        "counters": .dictionary(.value),
-        "histogram": .dictionary(HistogramResult.codingPathSchema),
-        "events": .array(DiagnosticsEvent.codingPathSchema)
-    ])
-
     let tags: [String: String]
     let counters: [String: Int]
     let histogram: [String: HistogramResult]
     let events: [DiagnosticsEvent]
+
+    private enum CodingKeys: String, LogSafeCodingKey {
+        case tags, counters, histogram, events
+    }
 }

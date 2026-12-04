@@ -56,8 +56,7 @@ final class DiagnosticsStorageTests: XCTestCase {
         await storage.setTag(name: "test", value: "private-updated-tag")
         await storage.persistIfNeeded()
         let messages = logger.messages.joined()
-        XCTAssertTrue(messages.contains("Failed to write tags:"))
-        XCTAssertTrue(messages.contains("domain=\(NSCocoaErrorDomain), code="))
+        XCTAssertTrue(messages.contains("Failed to write tags: \(NSCocoaErrorDomain) ("))
         XCTAssertFalse(messages.contains(directory.path))
         XCTAssertFalse(messages.contains(instanceName))
         XCTAssertFalse(messages.contains("private-tag-value"))
@@ -72,17 +71,16 @@ final class DiagnosticsStorageTests: XCTestCase {
         XCTAssertEqual(tags.count, 1)
     }
 
-    func testHistogramEncodingFailureLogsFieldWithoutMetricName() async throws {
+    func testHistogramEncodingFailureLogsCategoryWithoutMetricName() async throws {
         let logger = CapturingLogger()
         let storage = DiagnosticsStorage(instanceName: testInstanceName, sessionStartAt: testTimestamp,
                                          logger: logger, shouldStore: true)
-        // All persisted stats except sum remain finite after adding NaN to an existing histogram.
         await storage.recordHistogram(name: "private-metric", value: 1)
         await storage.recordHistogram(name: "private-metric", value: .nan)
         await storage.stopPersistenceTimer()
         await storage.persistIfNeeded()
         let messages = logger.messages.joined()
-        XCTAssertTrue(messages.contains("Failed to write histograms: EncodingError.invalidValue: codingPath=<key>.sum"))
+        XCTAssertTrue(messages.contains("Failed to write histograms: EncodingError.invalidValue"))
         XCTAssertFalse(messages.contains("private-metric"))
         try await storage.removeAllStoredFiles()
     }
