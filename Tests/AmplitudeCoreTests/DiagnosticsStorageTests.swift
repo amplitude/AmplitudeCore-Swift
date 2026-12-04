@@ -927,7 +927,7 @@ final class DiagnosticsStorageTests: XCTestCase {
         XCTAssertTrue(logContents.contains("restored_event"))
     }
 
-    func testEventsAreAppendedAgainAfterStorageDirectoryIsDeleted() async throws {
+    func testEventsAreWrittenAgainAfterStorageDirectoryIsDeleted() async throws {
         await storage.recordEvent(name: "before_deletion")
         await storage.persistIfNeeded()
 
@@ -938,12 +938,88 @@ final class DiagnosticsStorageTests: XCTestCase {
         await storage.recordEvent(name: "after_deletion")
         await storage.persistIfNeeded()
 
-        let unsavedEvents = await storage.unsavedEvents
-        XCTAssertTrue(unsavedEvents.isEmpty)
-
         let logContents = try String(contentsOf: sessionDirectory.appendingPathComponent("events.log"),
                                      encoding: .utf8)
+        XCTAssertTrue(logContents.contains("before_deletion"))
         XCTAssertTrue(logContents.contains("after_deletion"))
+    }
+
+    func testEventsFromSeveralPersistsAreAllLoaded() async throws {
+        await storage.recordEvent(name: "first_event")
+        await storage.persistIfNeeded()
+        await storage.recordEvent(name: "second_event")
+        await storage.persistIfNeeded()
+
+        storage = nil
+        let newStorage = DiagnosticsStorage(
+            instanceName: testInstanceName,
+            sessionStartAt: testTimestamp + 1,
+            logger: logger,
+            shouldStore: true
+        )
+
+        let snapshots = await newStorage.loadAndClearPreviousSessions()
+        XCTAssertEqual(snapshots.first?.events.map(\.eventName), ["first_event", "second_event"])
+
+        try? await newStorage.removeAllStoredFiles()
+    }
+
+    // MARK: - File Protection
+
+    func testPersistedFilesUseCompleteUnlessOpenProtection() async throws {
+        #if os(macOS) || targetEnvironment(macCatalyst)
+        throw XCTSkip("macOS keeps the default protection class")
+        #else
+        await storage.setTag(name: "tag", value: "value")
+        await storage.increment(name: "counter")
+        await storage.recordHistogram(name: "metric", value: 1)
+        await storage.recordEvent(name: "event")
+        await storage.persistIfNeeded()
+
+        let sessionDirectory = try sessionDirectoryURL(instanceName: testInstanceName,
+                                                       sessionStartAt: testTimestamp)
+        for fileName in ["tags.json", "counters.json", "histograms.json", "events.log"] {
+            let path = sessionDirectory.appendingPathComponent(fileName).path
+            let attributes = try FileManager.default.attributesOfItem(atPath: path)
+            let protection = attributes[.protectionKey] as? FileProtectionType
+            #if targetEnvironment(simulator)
+            if protection == nil {
+                throw XCTSkip("The simulator does not report file protection")
+            }
+            #endif
+            XCTAssertEqual(protection, .completeUnlessOpen, fileName)
+        }
+        #endif
+    }
+
+    func testUnreadablePreviousSessionIsKeptUntilItCanBeRead() async throws {
+        let oldTimestamp = testTimestamp - 3600
+        do {
+            let oldStorage = DiagnosticsStorage(
+                instanceName: testInstanceName,
+                sessionStartAt: oldTimestamp,
+                logger: logger,
+                shouldStore: true
+            )
+            await oldStorage.increment(name: "old_counter", size: 3)
+            await oldStorage.persistIfNeeded()
+        }
+
+        let countersPath = try sessionDirectoryURL(instanceName: testInstanceName,
+                                                   sessionStartAt: oldTimestamp)
+            .appendingPathComponent("counters.json").path
+        let fileManager = FileManager.default
+        try fileManager.setAttributes([.posixPermissions: 0o000], ofItemAtPath: countersPath)
+        defer { try? fileManager.setAttributes([.posixPermissions: 0o644], ofItemAtPath: countersPath) }
+
+        let lockedSnapshots = await storage.loadAndClearPreviousSessions()
+        XCTAssertTrue(lockedSnapshots.isEmpty)
+        XCTAssertTrue(fileManager.fileExists(atPath: countersPath))
+
+        try fileManager.setAttributes([.posixPermissions: 0o644], ofItemAtPath: countersPath)
+        let unlockedSnapshots = await storage.loadAndClearPreviousSessions()
+        XCTAssertEqual(unlockedSnapshots.first?.counters["old_counter"], 3)
+        XCTAssertFalse(fileManager.fileExists(atPath: countersPath))
     }
 
     // MARK: - Util

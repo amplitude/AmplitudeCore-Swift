@@ -23,14 +23,16 @@ actor DiagnosticsStorage {
     var hasUnsavedTags = false
     var hasUnsavedCounters = false
     var hasUnsavedHistograms = false
-    var unsavedEvents: [DiagnosticsEvent] = []
+    var hasUnsavedEvents = false
 
     var shouldStore: Bool = false
+
+    /// Whether the last `loadAndClearPreviousSessions()` left behind a session it could not read.
+    private(set) var hasUnreadablePreviousSessions = false
 
     private var persistenceTask: Task<Void, Never>?
 
     private static let storagePrefix: String = "com.amplitude.diagnostics"
-    private static let maxEventsLogBytes: Int = 256 * 1024
     private static let newlineData = Data([0x0A])
     private static let maxEventCount: Int = 10
 
@@ -102,7 +104,7 @@ actor DiagnosticsStorage {
     }
 
     var hasUnsavedData: Bool {
-        hasUnsavedTags || hasUnsavedCounters || hasUnsavedHistograms || !unsavedEvents.isEmpty
+        hasUnsavedTags || hasUnsavedCounters || hasUnsavedHistograms || hasUnsavedEvents
     }
 
     var didChanged: Bool {
@@ -155,7 +157,7 @@ actor DiagnosticsStorage {
                                      time: Date().timeIntervalSince1970,
                                      eventProperties: properties)
         events.append(event)
-        unsavedEvents.append(event)
+        hasUnsavedEvents = true
         startPersistenceTimerIfNeeded()
     }
 
@@ -169,9 +171,9 @@ actor DiagnosticsStorage {
         counters.removeAll()
         histograms.removeAll()
         events.removeAll()
-        unsavedEvents.removeAll()
         hasUnsavedCounters = false
         hasUnsavedHistograms = false
+        hasUnsavedEvents = false
 
         // Remove files (keep tags file)
         do {
@@ -187,6 +189,7 @@ actor DiagnosticsStorage {
     /// - Returns: Array of diagnostic snapshots from previous sessions
     func loadAndClearPreviousSessions() -> [DiagnosticsSnapshot] {
         var snapshots: [DiagnosticsSnapshot] = []
+        hasUnreadablePreviousSessions = false
 
         do {
             let fileManager = FileManager.default
@@ -226,7 +229,19 @@ actor DiagnosticsStorage {
                     continue
                 }
 
-                if let snapshot = loadSnapshot(from: sessionDir) {
+                let snapshot: DiagnosticsSnapshot?
+                do {
+                    snapshot = try loadSnapshot(from: sessionDir)
+                } catch {
+                    // `completeUnlessOpen` files cannot be opened while the device is locked.
+                    hasUnreadablePreviousSessions = true
+                    let nsError = error as NSError
+                    logger.debug(message: "DiagnosticsStorage: Keeping unreadable previous session "
+                                 + "(\(nsError.domain) \(nsError.code))")
+                    continue
+                }
+
+                if let snapshot {
                     snapshots.append(snapshot)
                 }
 
@@ -241,13 +256,13 @@ actor DiagnosticsStorage {
     }
 
     /// Loads a single snapshot from a directory
-    private func loadSnapshot(from directory: URL) -> DiagnosticsSnapshot? {
+    private func loadSnapshot(from directory: URL) throws -> DiagnosticsSnapshot? {
         let decoder = JSONDecoder()
 
         // Load tags
         var tags: [String: String] = [:]
         let tagsURL = tagsFileURL(in: directory)
-        if let tagsData = try? Data(contentsOf: tagsURL),
+        if let tagsData = try readIfExists(tagsURL),
            let loadedTags = try? decoder.decode([String: String].self, from: tagsData) {
             tags = loadedTags
         }
@@ -255,7 +270,7 @@ actor DiagnosticsStorage {
         // Load counters
         var counters: [String: Int] = [:]
         let countersURL = countersFileURL(in: directory)
-        if let countersData = try? Data(contentsOf: countersURL),
+        if let countersData = try readIfExists(countersURL),
            let loadedCounters = try? decoder.decode([String: Int].self, from: countersData) {
             counters = loadedCounters
         }
@@ -263,15 +278,16 @@ actor DiagnosticsStorage {
         // Load histograms
         var histograms: [String: HistogramStats] = [:]
         let histogramsURL = histogramsFileURL(in: directory)
-        if let histogramsData = try? Data(contentsOf: histogramsURL),
+        if let histogramsData = try readIfExists(histogramsURL),
            let loadedHistograms = try? decoder.decode([String: HistogramStats].self, from: histogramsData) {
             histograms = loadedHistograms
         }
 
         // Load events from log files
         var events: [DiagnosticsEvent] = []
-        for url in eventLogFileURLs(in: directory) {
-            guard let eventsData = try? String(contentsOf: url, encoding: .utf8) else {
+        for url in try eventLogFileURLs(in: directory) {
+            guard let data = try readIfExists(url),
+                  let eventsData = String(data: data, encoding: .utf8) else {
                 continue
             }
 
@@ -293,24 +309,23 @@ actor DiagnosticsStorage {
         return nil
     }
 
-    private func eventLogFileURLs(in directory: URL) -> [URL] {
-        let fileManager = FileManager.default
-        let currentEventsURL = eventsFileURL(in: directory)
+    private func readIfExists(_ url: URL) throws -> Data? {
+        do {
+            return try Data(contentsOf: url)
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            return nil
+        }
+    }
 
-        let contents = (try? fileManager.contentsOfDirectory(at: directory,
-                                                             includingPropertiesForKeys: nil,
-                                                             options: [.skipsHiddenFiles])) ?? []
-
-        let rotatedLogs = contents.filter { url in
+    private func eventLogFileURLs(in directory: URL) throws -> [URL] {
+        let contents = try FileManager.default.contentsOfDirectory(at: directory,
+                                                                   includingPropertiesForKeys: nil,
+                                                                   options: [.skipsHiddenFiles])
+        let legacyRotatedLogs = contents.filter { url in
             let name = url.lastPathComponent
             return name.hasPrefix("events-") && name.hasSuffix(".log")
         }
-
-        var ordered: [URL] = rotatedLogs
-        if fileManager.fileExists(atPath: currentEventsURL.path) {
-            ordered.append(currentEventsURL)
-        }
-        return ordered
+        return legacyRotatedLogs + [eventsFileURL(in: directory)]
     }
 
     // MARK: - Persistence
@@ -355,14 +370,12 @@ actor DiagnosticsStorage {
             }
         }
 
-        if !unsavedEvents.isEmpty {
+        if hasUnsavedEvents {
             do {
-                let logUrl = eventsFileURL(in: directory)
-                try prepareEventsLog(at: logUrl, in: directory)
-                try append(events: unsavedEvents, to: logUrl)
-                unsavedEvents.removeAll()
+                try persist(events: events, in: directory)
+                hasUnsavedEvents = false
             } catch {
-                logger.error(message: "DiagnosticsStorage: Failed to add events: \(error)")
+                logger.error(message: "DiagnosticsStorage: Failed to write events: \(error)")
             }
         }
     }
@@ -397,17 +410,6 @@ actor DiagnosticsStorage {
         if fileManager.fileExists(atPath: eventsURL.path) {
             try fileManager.removeItem(at: eventsURL)
         }
-
-        // Remove rotated event log files
-        let contents = (try? fileManager.contentsOfDirectory(at: directory,
-                                                             includingPropertiesForKeys: nil,
-                                                             options: [])) ?? []
-        for url in contents {
-            let name = url.lastPathComponent
-            if name.hasPrefix("events-") && name.hasSuffix(".log") {
-                try? fileManager.removeItem(at: url)
-            }
-        }
     }
 
     private func createStorageDirectoryIfNeeded() throws -> URL {
@@ -433,7 +435,7 @@ actor DiagnosticsStorage {
             hasUnsavedTags = hasUnsavedTags || !tags.isEmpty
             hasUnsavedCounters = hasUnsavedCounters || !counters.isEmpty
             hasUnsavedHistograms = hasUnsavedHistograms || !histograms.isEmpty
-            unsavedEvents = events
+            hasUnsavedEvents = hasUnsavedEvents || !events.isEmpty
         }
 
         let baseDirectory = try Storage.rootDirectoryURL(fileManager: fileManager, createIfNeeded: true)
@@ -470,7 +472,7 @@ actor DiagnosticsStorage {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         let data = try encoder.encode(tags)
-        try data.write(to: url, options: [.atomic])
+        try write(data, to: url)
     }
 
     private func persist(counters: [String: Int], in directory: URL) throws {
@@ -478,7 +480,7 @@ actor DiagnosticsStorage {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         let data = try encoder.encode(counters)
-        try data.write(to: url, options: [.atomic])
+        try write(data, to: url)
     }
 
     private func persist(histograms: [String: HistogramStats], in directory: URL) throws {
@@ -486,70 +488,40 @@ actor DiagnosticsStorage {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         let data = try encoder.encode(histograms)
-        try data.write(to: url, options: [.atomic])
+        try write(data, to: url)
     }
 
-    private func prepareEventsLog(at url: URL, in directory: URL) throws {
-        let fileManager = FileManager.default
-
-        if !fileManager.fileExists(atPath: url.path) {
-            fileManager.createFile(atPath: url.path, contents: nil, attributes: nil)
-            return
-        }
-
-        if let attributes = try? fileManager.attributesOfItem(atPath: url.path),
-           let size = attributes[.size] as? NSNumber,
-           size.intValue >= Self.maxEventsLogBytes {
-            let timestamp = Int(Date().timeIntervalSince1970 * 1000)
-            let rotatedName = "events-\(timestamp).log"
-            let rotatedURL = directory.appendingPathComponent(rotatedName, isDirectory: false)
-            try fileManager.moveItem(at: url, to: rotatedURL)
-            fileManager.createFile(atPath: url.path, contents: nil, attributes: nil)
-        }
-    }
-
-    private func append(events: [DiagnosticsEvent], to url: URL) throws {
+    private func persist(events: [DiagnosticsEvent], in directory: URL) throws {
         let encoder = JSONEncoder()
-
-        var encodedEvents: [Data] = []
-        encodedEvents.reserveCapacity(events.count)
-
+        var data = Data()
         for event in events {
-            var data = try encoder.encode(event)
+            data.append(try encoder.encode(event))
             data.append(Self.newlineData)
-            encodedEvents.append(data)
         }
+        try write(data, to: eventsFileURL(in: directory))
+    }
 
-        let fileHandle = try FileHandle(forWritingTo: url)
-        defer {
-            if #available(macOS 10.15.4, iOS 13.4, watchOS 6.2, tvOS 13.4, *) {
-                try? fileHandle.close()
-            } else {
-                fileHandle.closeFile()
-            }
-        }
-
-        if #available(macOS 10.15.4, iOS 13.4, watchOS 6.2, tvOS 13.4, *) {
-            try fileHandle.seekToEnd()
+    /// `completeUnlessOpen` rather than `complete`: every write creates a new file, which this protection
+    /// class allows while the device is locked, so apps that track in the background can still persist.
+    private func write(_ data: Data, to url: URL) throws {
+        if #available(macOS 11.0, *), Self.protectsFiles {
+            try data.write(to: url, options: [.atomic, .completeFileProtectionUnlessOpen])
         } else {
-            fileHandle.seekToEndOfFile()
-        }
-
-        // Write all pre-encoded data
-        for data in encodedEvents {
-            if #available(macOS 10.15.4, iOS 13.4, watchOS 6.2, tvOS 13.4, *) {
-                try fileHandle.write(contentsOf: data)
-            } else {
-                fileHandle.write(data)
-            }
-        }
-
-        if #available(macOS 10.15.4, iOS 13.4, watchOS 6.2, tvOS 13.4, *) {
-            try fileHandle.synchronize()
-        } else {
-            fileHandle.synchronizeFile()
+            try data.write(to: url, options: [.atomic])
         }
     }
+
+    /// A process on a Mac cannot read back a file it wrote with `completeUnlessOpen`.
+    private static let protectsFiles: Bool = {
+        #if os(macOS) || targetEnvironment(macCatalyst)
+        return false
+        #else
+        if #available(iOS 14.0, tvOS 14.0, watchOS 7.0, *) {
+            return !ProcessInfo.processInfo.isiOSAppOnMac
+        }
+        return true
+        #endif
+    }()
 
     // MARK: - Persistence Timer
 
