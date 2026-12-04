@@ -43,7 +43,7 @@ struct AnalyticsEventSnapshot: EncodableAnalyticsEvent, Decodable {
                   eventProperties: event.eventProperties)
     }
 
-    private enum CodingKeys: String, CodingKey {
+    private enum CodingKeys: String, LogSafeCodingKey {
         case eventType = "event_type"
         case userId = "user_id"
         case deviceId = "device_id"

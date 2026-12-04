@@ -200,31 +200,38 @@ public actor DiagnosticsClient: CoreDiagnostics {
         var request = HttpUtil.makeJsonRequest(url: url)
         request.httpMethod = "POST"
 
+        let bodyData: Data
         do {
-            let bodyData = try JSONEncoder().encode(payload)
-            request.httpBody = bodyData
-            self.logger.debug(message: "DiagnosticsClient: Encoded payload (\(bodyData.count) bytes)")
+            bodyData = try JSONEncoder().encode(payload)
         } catch {
-            let summary = SanitizedError(sanitizing: error, options: .init(codingPathSchema: DiagnosticsPayload.codingPathSchema))
-            self.logger.error(message: "DiagnosticsClient: Failed to encode payload: \(summary)")
+            logger.error(message: "DiagnosticsClient: Failed to encode payload: \(error.sanitizedDescription)")
             return
         }
+        request.httpBody = bodyData
+        logger.debug(message: "DiagnosticsClient: Encoded payload (\(bodyData.count) bytes, "
+                     + "tags=\(payload.tags.count), counters=\(payload.counters.count), "
+                     + "histograms=\(payload.histogram.count), events=\(payload.events.count))")
 
         request.setValue(self.apiKey, forHTTPHeaderField: "X-ApiKey")
         request.setValue(String(describing: self.sampleRate), forHTTPHeaderField: "X-Client-Sample-Rate")
 
         do {
-            let (_, response) = try await httpClient.data(for: request)
+            let (data, response) = try await httpClient.data(for: request)
             guard let httpResponse = response as? HTTPURLResponse else {
+                logger.error(message: "DiagnosticsClient: Expected an HTTP response")
                 return
             }
             guard httpResponse.statusCode >= 200 && httpResponse.statusCode < 300 else {
-                self.logger.error(message: "DiagnosticsClient: Failed to upload diagnostics: \(httpResponse.statusCode)")
+                // A proxy can put arbitrary text in both the response body and the Content-Type header.
+                let mime = httpResponse.mimeType?.lowercased() ?? ""
+                let format = ["application/json", "text/html", "text/plain"].contains(mime) ? mime : "other"
+                logger.error(message: "DiagnosticsClient: Failed to upload diagnostics: HTTP \(httpResponse.statusCode) "
+                             + "(sent \(bodyData.count) bytes, received \(data.count) bytes, \(format))")
                 return
             }
             self.logger.debug(message: "DiagnosticsClient: Uploaded diagnostics")
         } catch {
-            self.logger.error(message: "DiagnosticsClient: Failed to upload diagnostics: \(SanitizedError(sanitizing: error))")
+            logger.error(message: "DiagnosticsClient: Failed to upload diagnostics: \(error.sanitizedDescription)")
         }
     }
 

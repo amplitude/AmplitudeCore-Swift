@@ -177,7 +177,7 @@ actor DiagnosticsStorage {
         do {
             try removeFiles(includeTags: false)
         } catch {
-            logger.error(message: "DiagnosticsStorage: Failed to remove files during dump: \(SanitizedError(sanitizing: error))")
+            logger.error(message: "DiagnosticsStorage: Failed to remove files during dump: \(error.sanitizedDescription)")
         }
 
         return snapshot
@@ -234,7 +234,7 @@ actor DiagnosticsStorage {
             }
 
         } catch {
-            logger.error(message: "DiagnosticsStorage: Failed to load historic data: \(SanitizedError(sanitizing: error))")
+            logger.error(message: "DiagnosticsStorage: Failed to load historic data: \(error.sanitizedDescription)")
         }
 
         return snapshots
@@ -324,7 +324,7 @@ actor DiagnosticsStorage {
         do {
             directory = try createStorageDirectoryIfNeeded()
         } catch {
-            logger.error(message: "DiagnosticsStorage: Failed to create storage directory: \(SanitizedError(sanitizing: error))")
+            logger.error(message: "DiagnosticsStorage: Failed to create storage directory: \(error.sanitizedDescription)")
             return
         }
 
@@ -333,8 +333,7 @@ actor DiagnosticsStorage {
                 try persist(tags: tags, in: directory)
                 hasUnsavedTags = false
             } catch {
-                let summary = SanitizedError(sanitizing: error, options: .init(codingPathSchema: .dictionary(.value)))
-                logger.error(message: "DiagnosticsStorage: Failed to write tags: \(summary)")
+                logger.error(message: "DiagnosticsStorage: Failed to write tags: \(error.sanitizedDescription)")
             }
         }
 
@@ -343,8 +342,7 @@ actor DiagnosticsStorage {
                 try persist(counters: counters, in: directory)
                 hasUnsavedCounters = false
             } catch {
-                let summary = SanitizedError(sanitizing: error, options: .init(codingPathSchema: .dictionary(.value)))
-                logger.error(message: "DiagnosticsStorage: Failed to write counters: \(summary)")
+                logger.error(message: "DiagnosticsStorage: Failed to write counters: \(error.sanitizedDescription)")
             }
         }
 
@@ -353,8 +351,7 @@ actor DiagnosticsStorage {
                 try persist(histograms: histograms, in: directory)
                 hasUnsavedHistograms = false
             } catch {
-                let summary = SanitizedError(sanitizing: error, options: .init(codingPathSchema: .dictionary(HistogramStats.codingPathSchema)))
-                logger.error(message: "DiagnosticsStorage: Failed to write histograms: \(summary)")
+                logger.error(message: "DiagnosticsStorage: Failed to write histograms: \(error.sanitizedDescription)")
             }
         }
 
@@ -365,8 +362,7 @@ actor DiagnosticsStorage {
                 try append(events: unsavedEvents, to: logUrl)
                 unsavedEvents.removeAll()
             } catch {
-                let summary = SanitizedError(sanitizing: error, options: .init(codingPathSchema: DiagnosticsEvent.codingPathSchema))
-                logger.error(message: "DiagnosticsStorage: Failed to add events: \(summary)")
+                logger.error(message: "DiagnosticsStorage: Failed to add events: \(error.sanitizedDescription)")
             }
         }
     }

@@ -45,24 +45,51 @@ final class DiagnosticsClientTests: XCTestCase {
         await storage.persistIfNeeded()
     }
 
-    func testUploadDoesNotLogPayloadOrResponseBody() async {
+    func testUploadLogsCountsAndSizesWithoutPayloadResponseOrHeaders() async {
         let logger = CapturingLogger()
-        let marker = "private-diagnostics-user@example.com"
-        let client = DiagnosticsClient(apiKey: Self.testApiKey, instanceName: testInstanceName,
-                                       logger: logger, enabled: true, sampleRate: 1.0,
-                                       remoteConfigClient: nil, httpClient: httpClient)
+        let client = makeDiagnosticsClient(logger: logger)
         await client.initializationTask?.value
-        httpClient.responseHandler = { request in
-            XCTAssertTrue(String(data: request.httpBody ?? Data(), encoding: .utf8)?.contains(marker) == true)
-            return (HTTPURLResponse(url: request.url!, statusCode: 400, httpVersion: nil, headerFields: nil)!,
-                    Data(marker.utf8))
-        }
-        await client.uploadSnapshot(DiagnosticsSnapshot(tags: ["private_tag": marker], counters: [:], histograms: [:], events: []))
         await client.stopFlushTimer()
-        XCTAssertTrue(logger.messages.contains { $0.contains("400") })
-        XCTAssertTrue(logger.messages.contains { $0.contains("Encoded payload") })
-        XCTAssertFalse(logger.messages.joined().contains(marker))
+        let snapshot = DiagnosticsSnapshot(
+            tags: ["private-tag": "private-value"], counters: ["private-counter": 2],
+            histograms: ["private-metric": HistogramStats(count: 1, min: 0, max: 1, sum: 1)],
+            events: [DiagnosticsEvent(eventName: "private-event", time: 1, eventProperties: nil)]
+        )
+        let responseBody = Data("private-response".utf8)
+        for (contentType, format) in [("text/html; charset=private-charset", "text/html"),
+                                      ("application/x-private-format", "other")] {
+            var requestBytes = 0
+            httpClient.responseHandler = { request in
+                let body = request.httpBody ?? Data()
+                requestBytes = body.count
+                XCTAssertTrue(String(decoding: body, as: UTF8.self).contains("private-value"))
+                let response = HTTPURLResponse(url: request.url!, statusCode: 413, httpVersion: nil,
+                                               headerFields: ["Content-Type": contentType])!
+                return (response, responseBody)
+            }
+            await client.uploadSnapshot(snapshot)
+            XCTAssertTrue(logger.messages.contains("DiagnosticsClient: Encoded payload (\(requestBytes) bytes, "
+                          + "tags=1, counters=1, histograms=1, events=1)"))
+            XCTAssertTrue(logger.messages.contains("DiagnosticsClient: Failed to upload diagnostics: HTTP 413 "
+                          + "(sent \(requestBytes) bytes, received \(responseBody.count) bytes, \(format))"))
+        }
+        XCTAssertFalse(logger.messages.joined().contains("private-"))
         XCTAssertFalse(logger.messages.joined().contains(Self.testApiKey))
+    }
+
+    func testNonHTTPResponseLogsOnlyTheFailure() async {
+        let logger = CapturingLogger()
+        let client = makeDiagnosticsClient(logger: logger)
+        await client.initializationTask?.value
+        httpClient.responseHandler = { _ in
+            let response = URLResponse(url: URL(fileURLWithPath: "/private-file"), mimeType: nil,
+                                       expectedContentLength: 0, textEncodingName: nil)
+            return (response, nil)
+        }
+        await client.uploadSnapshot(DiagnosticsSnapshot(tags: [:], counters: [:], histograms: [:], events: []))
+        await client.stopFlushTimer()
+        XCTAssertTrue(logger.messages.contains("DiagnosticsClient: Expected an HTTP response"))
+        XCTAssertFalse(logger.messages.joined().contains("private-file"))
     }
 
     func testUploadDoesNotLogTransportErrorDescription() async {
@@ -73,16 +100,14 @@ final class DiagnosticsClientTests: XCTestCase {
         await client.initializationTask?.value
         await client.uploadSnapshot(DiagnosticsSnapshot(tags: [:], counters: ["test": 1], histograms: [:], events: []))
         await client.stopFlushTimer()
-        XCTAssertTrue(logger.messages.contains { $0.contains("domain=\(NSURLErrorDomain), code=\(NSURLErrorTimedOut)") })
+        XCTAssertTrue(logger.messages.contains { $0.contains("\(NSURLErrorDomain) (\(NSURLErrorTimedOut))") })
         XCTAssertFalse(logger.messages.joined().contains("private-error-marker"))
     }
 
-    func testEncodingFailureLogsCategoryWithoutPayloadOrCodingKeys() async {
+    func testHistogramEncodingFailureReportsFieldAndMasksMetricName() async {
         let logger = CapturingLogger()
         let marker = "private-histogram-key"
-        let client = DiagnosticsClient(apiKey: Self.testApiKey, instanceName: testInstanceName,
-                                       logger: logger, enabled: true, sampleRate: 1.0,
-                                       remoteConfigClient: nil, httpClient: httpClient)
+        let client = makeDiagnosticsClient(logger: logger)
         await client.initializationTask?.value
         await client.stopFlushTimer()
         httpClient.responseHandler = { request in
@@ -93,36 +118,13 @@ final class DiagnosticsClientTests: XCTestCase {
             histograms: [marker: HistogramStats(count: 1, min: 0, max: .nan, sum: 0)], events: [])
         await client.uploadSnapshot(snapshot)
         let messages = logger.messages.joined()
-        XCTAssertTrue(messages.contains("Failed to encode payload: EncodingError.invalidValue: codingPath=histogram.<key>.max"))
+        let prefix = "DiagnosticsClient: Failed to encode payload: EncodingError.invalidValue at "
+        // Some Foundation versions start the path at the histogram dictionary.
+        XCTAssertTrue(logger.messages.contains(prefix + "histogram.<key>.max") ||
+                      logger.messages.contains(prefix + "<key>.max"))
         XCTAssertFalse(messages.contains(marker))
         XCTAssertFalse(messages.contains("private-value"))
         XCTAssertFalse(messages.contains(Self.testApiKey))
-    }
-
-    func testDiagnosticPayloadSchemaMatchesActualDecodingPaths() throws {
-        let event: [String: Any] = ["event_name": "test", "time": 1]
-        let cases: [(String, Any, String)] = [
-            ("tags", ["private-tag": 123], "tags.<key>"),
-            ("counters", ["123456789": "private-value"], "counters.<key>"),
-            ("histogram", ["private-name": ["count": 1, "min": 0, "max": "private-value", "avg": 0]],
-             "histogram.<key>.max"),
-            ("events", [event, event, ["event_name": "test", "time": "private-value"]], "events[2].time"),
-            ("events", [["time": 1]], "events[0].event_name")
-        ]
-        for (field, value, expectedPath) in cases {
-            var payload: [String: Any] = ["tags": [:], "counters": [:], "histogram": [:], "events": []]
-            payload[field] = value
-            let data = try JSONSerialization.data(withJSONObject: payload)
-            do {
-                _ = try JSONDecoder().decode(DiagnosticsPayload.self, from: data)
-                XCTFail("Expected invalid \(field)")
-            } catch {
-                let summary = SanitizedError(sanitizing: error, options: .init(codingPathSchema: DiagnosticsPayload.codingPathSchema))
-                XCTAssertEqual(summary.message, "codingPath=\(expectedPath)")
-                XCTAssertFalse(summary.description.contains("private-"))
-                XCTAssertFalse(summary.description.contains("123456789"))
-            }
-        }
     }
 
     // MARK: - Initialization Tests
@@ -1189,10 +1191,12 @@ final class DiagnosticsClientTests: XCTestCase {
 
     // MARK: - Util
 
-    private func makeDiagnosticsClient(instanceName: String? = nil) -> DiagnosticsClient {
+    private func makeDiagnosticsClient(instanceName: String? = nil,
+                                       logger: CoreLogger = OSLogger(logLevel: .error)) -> DiagnosticsClient {
         return DiagnosticsClient(
             apiKey: Self.testApiKey,
             instanceName: instanceName ?? testInstanceName,
+            logger: logger,
             enabled: true,
             sampleRate: 1.0,
             remoteConfigClient: nil,
@@ -1289,15 +1293,11 @@ final class CapturingLogger: CoreLogger, @unchecked Sendable {
     private var captured: [String] = []
 
     var messages: [String] {
-        lock.lock()
-        defer { lock.unlock() }
-        return captured
+        lock.withLock { captured }
     }
 
     private func capture(_ message: String) {
-        lock.lock()
-        defer { lock.unlock() }
-        captured.append(message)
+        lock.withLock { captured.append(message) }
     }
 
     func error(message: String) { capture(message) }
