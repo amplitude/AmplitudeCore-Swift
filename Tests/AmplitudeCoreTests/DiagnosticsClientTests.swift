@@ -895,6 +895,90 @@ final class DiagnosticsClientTests: XCTestCase {
         await secondNewSession.stopFlushTimer()
     }
 
+    // MARK: - Project Scope Tests
+
+    /// Clients that share an instance name can belong to different projects: standalone Session
+    /// Replay always uses `$standalone_sr_instance`, and an app can switch API keys between
+    /// launches. A previous session must be uploaded with the API key that recorded it.
+    func testPreviousSessionIsUploadedOnlyWithTheApiKeyThatRecordedIt() async throws {
+        let uploads = recordUploads()
+        await leavePreviousSessions([
+            (apiKey: "project-a-key", serverZone: .US, marker: "project_a_marker"),
+            (apiKey: "project-b-key", serverZone: .US, marker: "project_b_marker"),
+        ])
+
+        // One after the other, so the first client scans while both sessions are on disk.
+        for apiKey in ["project-a-key", "project-b-key"] {
+            let client = makeDiagnosticsClient(apiKey: apiKey)
+            await client.initializationTask?.value
+            await client.stopFlushTimer()
+        }
+
+        XCTAssertEqual(uploads.markers(apiKey: "project-a-key"), ["project_a_marker"])
+        XCTAssertEqual(uploads.markers(apiKey: "project-b-key"), ["project_b_marker"])
+    }
+
+    func testPreviousSessionIsUploadedOnlyToTheServerZoneThatRecordedIt() async throws {
+        let uploads = recordUploads()
+        await leavePreviousSessions([
+            (apiKey: Self.testApiKey, serverZone: .US, marker: "us_marker"),
+            (apiKey: Self.testApiKey, serverZone: .EU, marker: "eu_marker"),
+        ])
+
+        for serverZone in [ServerZone.EU, .US] {
+            let client = makeDiagnosticsClient(serverZone: serverZone)
+            await client.initializationTask?.value
+            await client.stopFlushTimer()
+        }
+
+        XCTAssertEqual(uploads.markers(url: EU_SERVER_URL), ["eu_marker"])
+        XCTAssertEqual(uploads.markers(url: US_SERVER_URL), ["us_marker"])
+    }
+
+    /// Older versions kept sessions under the instance name alone, with no record of the project
+    /// that wrote them, so there is no API key to upload one with.
+    func testPreviousSessionWithoutProjectIsDeletedWithoutUpload() async throws {
+        let uploads = recordUploads()
+        let legacyInstanceDirectory = try Storage.rootDirectoryURL(createIfNeeded: true)
+            .appendingPathComponent("com.amplitude.diagnostics", isDirectory: true)
+            .appendingPathComponent(testInstanceName.fnv1a64String(), isDirectory: true)
+        let legacySession = legacyInstanceDirectory
+            .appendingPathComponent(String(Date().timeIntervalSince1970 - 3600), isDirectory: true)
+        try FileManager.default.createDirectory(at: legacySession, withIntermediateDirectories: true)
+        try JSONEncoder().encode(["legacy_marker": 1])
+            .write(to: legacySession.appendingPathComponent("counters.json"))
+
+        let client = makeDiagnosticsClient()
+        await client.initializationTask?.value
+        await client.stopFlushTimer()
+
+        XCTAssertEqual(uploads.markers(apiKey: Self.testApiKey), [])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: legacyInstanceDirectory.path))
+    }
+
+    /// Leaves one session per entry on disk, the way clients of a previous launch would have.
+    ///
+    /// The clients are alive together, so none claims another's session, and all are released
+    /// before this returns, which is what makes their sessions previous ones.
+    private func leavePreviousSessions(_ sessions: [(apiKey: String, serverZone: ServerZone, marker: String)]) async {
+        let clients = sessions.map { makeDiagnosticsClient(apiKey: $0.apiKey, serverZone: $0.serverZone) }
+        for (client, session) in zip(clients, sessions) {
+            await client.initializationTask?.value
+            await client.increment(name: session.marker, size: 1)
+            await client.storage.persistIfNeeded()
+            await client.stopFlushTimer()
+        }
+    }
+
+    private func recordUploads() -> UploadLog {
+        let uploads = UploadLog()
+        httpClient.responseHandler = { request in
+            uploads.record(request)
+            return TestDiagnosticsHandler.successResponseHandler()(request)
+        }
+        return uploads
+    }
+
     // MARK: - Error Handling Tests
 
     func testHandlesInvalidURL() async throws {
@@ -1109,9 +1193,12 @@ final class DiagnosticsClientTests: XCTestCase {
 
     // MARK: - Util
 
-    private func makeDiagnosticsClient(instanceName: String? = nil) -> DiagnosticsClient {
+    private func makeDiagnosticsClient(apiKey: String = DiagnosticsClientTests.testApiKey,
+                                       serverZone: ServerZone = .US,
+                                       instanceName: String? = nil) -> DiagnosticsClient {
         return DiagnosticsClient(
-            apiKey: Self.testApiKey,
+            apiKey: apiKey,
+            serverZone: serverZone,
             instanceName: instanceName ?? testInstanceName,
             enabled: true,
             sampleRate: 1.0,
@@ -1189,6 +1276,38 @@ final class TestDiagnosticsHandler: HttpClient, @unchecked Sendable {
             )!
             return (response, nil)
         }
+    }
+}
+
+// MARK: - UploadLog
+
+/// The marker counters (named `*_marker`) that each upload carried, by the API key and endpoint
+/// it was sent with.
+private final class UploadLog: @unchecked Sendable {
+    private struct Upload {
+        let apiKey: String?
+        let url: String?
+        let markers: [String]
+    }
+
+    private let lock = NSLock()
+    private var uploads: [Upload] = []
+
+    func record(_ request: URLRequest) {
+        let json = request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        let counters = json?["counters"] as? [String: Any] ?? [:]
+        let upload = Upload(apiKey: request.value(forHTTPHeaderField: "X-ApiKey"),
+                            url: request.url?.absoluteString,
+                            markers: counters.keys.filter { $0.hasSuffix("_marker") })
+        lock.withLock { uploads.append(upload) }
+    }
+
+    func markers(apiKey: String) -> [String] {
+        lock.withLock { uploads.filter { $0.apiKey == apiKey }.flatMap(\.markers).sorted() }
+    }
+
+    func markers(url: String) -> [String] {
+        lock.withLock { uploads.filter { $0.url == url }.flatMap(\.markers).sorted() }
     }
 }
 
