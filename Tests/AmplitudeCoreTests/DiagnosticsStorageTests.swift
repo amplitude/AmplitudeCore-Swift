@@ -23,6 +23,8 @@ final class DiagnosticsStorageTests: XCTestCase {
         testInstanceName = "test-instance-\(UUID().uuidString)"
         storage = DiagnosticsStorage(
             instanceName: testInstanceName,
+            apiKey: testApiKey,
+            serverZone: .US,
             sessionStartAt: testTimestamp,
             logger: logger,
             shouldStore: true,
@@ -403,6 +405,8 @@ final class DiagnosticsStorageTests: XCTestCase {
         do {
             let previousStorage = DiagnosticsStorage(
                 instanceName: testInstanceName,
+                apiKey: testApiKey,
+                serverZone: .US,
                 sessionStartAt: testTimestamp - 1,
                 logger: logger,
                 shouldStore: true
@@ -413,6 +417,8 @@ final class DiagnosticsStorageTests: XCTestCase {
 
         let newStorage = DiagnosticsStorage(
             instanceName: testInstanceName,
+            apiKey: testApiKey,
+            serverZone: .US,
             sessionStartAt: testTimestamp + 1,
             logger: logger,
             shouldStore: true
@@ -439,6 +445,8 @@ final class DiagnosticsStorageTests: XCTestCase {
         let newTimestamp = testTimestamp + 1
         let newStorage = DiagnosticsStorage(
             instanceName: testInstanceName,
+            apiKey: testApiKey,
+            serverZone: .US,
             sessionStartAt: newTimestamp,
             logger: logger,
             shouldStore: true
@@ -476,6 +484,8 @@ final class DiagnosticsStorageTests: XCTestCase {
         let newTimestamp = testTimestamp + 1
         let newStorage = DiagnosticsStorage(
             instanceName: testInstanceName,
+            apiKey: testApiKey,
+            serverZone: .US,
             sessionStartAt: newTimestamp,
             logger: logger,
             shouldStore: true
@@ -512,6 +522,8 @@ final class DiagnosticsStorageTests: XCTestCase {
         let newTimestamp = testTimestamp + 1
         let newStorage = DiagnosticsStorage(
             instanceName: testInstanceName,
+            apiKey: testApiKey,
+            serverZone: .US,
             sessionStartAt: newTimestamp,
             logger: logger,
             shouldStore: true
@@ -555,6 +567,8 @@ final class DiagnosticsStorageTests: XCTestCase {
         let newTimestamp = testTimestamp + 1
         let newStorage = DiagnosticsStorage(
             instanceName: testInstanceName,
+            apiKey: testApiKey,
+            serverZone: .US,
             sessionStartAt: newTimestamp,
             logger: logger,
             shouldStore: true
@@ -601,6 +615,8 @@ final class DiagnosticsStorageTests: XCTestCase {
         do {
             let oldStorage = DiagnosticsStorage(
                 instanceName: instanceName,
+                apiKey: testApiKey,
+                serverZone: .US,
                 sessionStartAt: oldTimestamp,
                 logger: logger,
                 shouldStore: true
@@ -615,7 +631,10 @@ final class DiagnosticsStorageTests: XCTestCase {
 
         let instanceDirectory = baseDirectory
             .appendingPathComponent("com.amplitude.diagnostics", isDirectory: true)
-            .appendingPathComponent(instanceName.fnv1a64String(), isDirectory: true)
+            .appendingPathComponent(DiagnosticsStorage.scopeDirectoryName(instanceName: instanceName,
+                                                                          apiKey: testApiKey,
+                                                                          serverZone: .US),
+                                    isDirectory: true)
 
         let oldSessionDirectory = instanceDirectory
             .appendingPathComponent(String(oldTimestamp), isDirectory: true)
@@ -631,6 +650,8 @@ final class DiagnosticsStorageTests: XCTestCase {
 
         let newStorage = DiagnosticsStorage(
             instanceName: instanceName,
+            apiKey: testApiKey,
+            serverZone: .US,
             sessionStartAt: newTimestamp,
             logger: logger,
             shouldStore: true
@@ -667,6 +688,8 @@ final class DiagnosticsStorageTests: XCTestCase {
         let newTimestamp = testTimestamp + 1
         let newStorage = DiagnosticsStorage(
             instanceName: testInstanceName,
+            apiKey: testApiKey,
+            serverZone: .US,
             sessionStartAt: newTimestamp,
             logger: logger,
             shouldStore: true
@@ -704,6 +727,8 @@ final class DiagnosticsStorageTests: XCTestCase {
         do {
             let oldStorage = DiagnosticsStorage(
                 instanceName: testInstanceName,
+                apiKey: testApiKey,
+                serverZone: .US,
                 sessionStartAt: oldTimestamp,
                 logger: logger,
                 shouldStore: true
@@ -747,6 +772,8 @@ final class DiagnosticsStorageTests: XCTestCase {
         for (index, timestamp) in timestamps.enumerated() {
             let oldStorage = DiagnosticsStorage(
                 instanceName: testInstanceName,
+                apiKey: testApiKey,
+                serverZone: .US,
                 sessionStartAt: timestamp,
                 logger: logger,
                 shouldStore: true
@@ -789,6 +816,8 @@ final class DiagnosticsStorageTests: XCTestCase {
         let siblingTimestamp = testTimestamp + 1
         let sibling = DiagnosticsStorage(
             instanceName: testInstanceName,
+            apiKey: testApiKey,
+            serverZone: .US,
             sessionStartAt: siblingTimestamp,
             logger: logger,
             shouldStore: true
@@ -826,6 +855,8 @@ final class DiagnosticsStorageTests: XCTestCase {
         do {
             let previous = DiagnosticsStorage(
                 instanceName: testInstanceName,
+                apiKey: testApiKey,
+                serverZone: .US,
                 sessionStartAt: previousTimestamp,
                 logger: logger,
                 shouldStore: true
@@ -952,7 +983,10 @@ final class DiagnosticsStorageTests: XCTestCase {
         let baseDirectory = try Storage.rootDirectoryURL(fileManager: .default, createIfNeeded: true)
         return baseDirectory
             .appendingPathComponent("com.amplitude.diagnostics", isDirectory: true)
-            .appendingPathComponent(instanceName.fnv1a64String(), isDirectory: true)
+            .appendingPathComponent(DiagnosticsStorage.scopeDirectoryName(instanceName: instanceName,
+                                                                          apiKey: testApiKey,
+                                                                          serverZone: .US),
+                                    isDirectory: true)
             .appendingPathComponent(String(sessionStartAt), isDirectory: true)
     }
 
@@ -1001,6 +1035,8 @@ final class DiagnosticsStorageTests: XCTestCase {
     func testSpecialCharactersInInstanceName() async throws {
         let specialStorage = DiagnosticsStorage(
             instanceName: "test@api#key!2024",
+            apiKey: testApiKey,
+            serverZone: .US,
             sessionStartAt: testTimestamp,
             logger: logger,
             shouldStore: true
@@ -1016,6 +1052,8 @@ final class DiagnosticsStorageTests: XCTestCase {
     func testEmptyInstanceName() async throws {
         let emptyInstanceStorage = DiagnosticsStorage(
             instanceName: "",
+            apiKey: testApiKey,
+            serverZone: .US,
             sessionStartAt: testTimestamp,
             logger: logger,
             shouldStore: true
@@ -1064,6 +1102,8 @@ final class DiagnosticsStorageTests: XCTestCase {
     func testShouldStoreInitializedFalse() async throws {
         let storageWithoutPersistence = DiagnosticsStorage(
             instanceName: testInstanceName,
+            apiKey: testApiKey,
+            serverZone: .US,
             sessionStartAt: testTimestamp,
             logger: logger,
             shouldStore: false
@@ -1081,6 +1121,8 @@ final class DiagnosticsStorageTests: XCTestCase {
     func testDataNotPersistedWhenShouldStoreFalse() async throws {
         let storageWithoutPersistence = DiagnosticsStorage(
             instanceName: testInstanceName,
+            apiKey: testApiKey,
+            serverZone: .US,
             sessionStartAt: testTimestamp,
             logger: logger,
             shouldStore: false,
@@ -1101,6 +1143,8 @@ final class DiagnosticsStorageTests: XCTestCase {
         // Create new storage to check if data was persisted
         let newStorage = DiagnosticsStorage(
             instanceName: testInstanceName,
+            apiKey: testApiKey,
+            serverZone: .US,
             sessionStartAt: testTimestamp + 1,
             logger: logger,
             shouldStore: true
@@ -1128,6 +1172,8 @@ final class DiagnosticsStorageTests: XCTestCase {
         storage = nil
         let newStorage = DiagnosticsStorage(
             instanceName: testInstanceName,
+            apiKey: testApiKey,
+            serverZone: .US,
             sessionStartAt: testTimestamp + 1,
             logger: logger,
             shouldStore: true
@@ -1148,6 +1194,8 @@ final class DiagnosticsStorageTests: XCTestCase {
     func testSetShouldStoreToTrue() async throws {
         var storageToEnable: DiagnosticsStorage! = DiagnosticsStorage(
             instanceName: testInstanceName,
+            apiKey: testApiKey,
+            serverZone: .US,
             sessionStartAt: testTimestamp,
             logger: logger,
             shouldStore: false,
@@ -1178,6 +1226,8 @@ final class DiagnosticsStorageTests: XCTestCase {
 
         let newStorage = DiagnosticsStorage(
             instanceName: testInstanceName,
+            apiKey: testApiKey,
+            serverZone: .US,
             sessionStartAt: testTimestamp + 1,
             logger: logger,
             shouldStore: true
@@ -1217,6 +1267,8 @@ final class DiagnosticsStorageTests: XCTestCase {
     func testSetShouldStoreToggle() async throws {
         let toggleStorage = DiagnosticsStorage(
             instanceName: testInstanceName,
+            apiKey: testApiKey,
+            serverZone: .US,
             sessionStartAt: testTimestamp,
             logger: logger,
             shouldStore: true,
@@ -1267,6 +1319,8 @@ final class DiagnosticsStorageTests: XCTestCase {
     func testPersistenceTimerStartedWhenShouldStoreTrue() async throws {
         let storageToStart = DiagnosticsStorage(
             instanceName: testInstanceName,
+            apiKey: testApiKey,
+            serverZone: .US,
             sessionStartAt: testTimestamp,
             logger: logger,
             shouldStore: false,

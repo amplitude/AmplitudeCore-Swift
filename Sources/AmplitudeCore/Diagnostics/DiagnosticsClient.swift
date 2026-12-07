@@ -92,6 +92,8 @@ public actor DiagnosticsClient: CoreDiagnostics {
         self.shouldTrack = shouldTrack
 
         self.storage = DiagnosticsStorage(instanceName: instanceName,
+                                          apiKey: apiKey,
+                                          serverZone: serverZone,
                                           sessionStartAt: startTimestamp,
                                           logger: logger,
                                           shouldStore: shouldTrack)

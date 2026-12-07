@@ -34,7 +34,11 @@ actor DiagnosticsStorage {
     private static let newlineData = Data([0x0A])
     private static let maxEventCount: Int = 10
 
-    private let sanitizedInstance: String
+    /// Names the directory under `storagePrefix` that holds this storage's sessions: one for each
+    /// instance name, API key and server zone. Clients that share an instance name can still
+    /// belong to different projects, and a previous session is uploaded with the API key and
+    /// endpoint of the client that claims it.
+    private let scopeDirectoryName: String
     private var storageDirectory: URL?
 
     private let liveSessionKey: String
@@ -42,30 +46,44 @@ actor DiagnosticsStorage {
     /// Session directories owned by a `DiagnosticsStorage` that is still alive in this process,
     /// reference counted so storages sharing a session key don't unregister each other.
     ///
-    /// Several storages can share one instance name: every `AmplitudeContext` — and in
+    /// Several storages can share one scope directory: every `AmplitudeContext` — and in
     /// Amplitude-Swift, every `Configuration` — builds its own `DiagnosticsClient`, each with a
     /// distinct `sessionStartAt`. Without this registry, `loadAndClearPreviousSessions()` cannot
     /// tell a sibling's *live* directory from a leftover of a previous launch, and deletes it.
     private nonisolated(unsafe) static var liveSessions: [String: Int] = [:]
     private static let liveSessionsLock = NSLock()
 
-    init(instanceName: String, sessionStartAt: TimeInterval, logger: CoreLogger, shouldStore: Bool, persistIntervalNanoSec: UInt64 = NSEC_PER_SEC) {
+    init(instanceName: String,
+         apiKey: String,
+         serverZone: ServerZone,
+         sessionStartAt: TimeInterval,
+         logger: CoreLogger,
+         shouldStore: Bool,
+         persistIntervalNanoSec: UInt64 = NSEC_PER_SEC) {
         self.instanceName = instanceName
         self.logger = logger
         self.sessionStartAt = sessionStartAt
-        let sanitizedInstance = instanceName.fnv1a64String()
-        self.sanitizedInstance = sanitizedInstance
+        let scopeDirectoryName = Self.scopeDirectoryName(instanceName: instanceName,
+                                                         apiKey: apiKey,
+                                                         serverZone: serverZone)
+        self.scopeDirectoryName = scopeDirectoryName
         self.persistIntervalNanoSec = persistIntervalNanoSec
         self.shouldStore = shouldStore
         // Registered up front rather than when the directory is first written, so a sibling
         // created in between can never observe this session as dead.
-        self.liveSessionKey = Self.sessionKey(instance: sanitizedInstance,
+        self.liveSessionKey = Self.sessionKey(scope: scopeDirectoryName,
                                               sessionStartAt: String(sessionStartAt))
         Self.registerLiveSession(liveSessionKey)
     }
 
-    private static func sessionKey(instance: String, sessionStartAt: String) -> String {
-        "\(instance)/\(sessionStartAt)"
+    /// The instance part matches the directory older versions used for the whole instance, and
+    /// the hyphen keeps the two from ever having the same name.
+    static func scopeDirectoryName(instanceName: String, apiKey: String, serverZone: ServerZone) -> String {
+        "\(instanceName.fnv1a64String())-\("\(serverZone.rawValue)/\(apiKey)".fnv1a64String())"
+    }
+
+    private static func sessionKey(scope: String, sessionStartAt: String) -> String {
+        "\(scope)/\(sessionStartAt)"
     }
 
     private static func registerLiveSession(_ key: String) {
@@ -191,17 +209,25 @@ actor DiagnosticsStorage {
         do {
             let fileManager = FileManager.default
             let baseDirectory = try Storage.rootDirectoryURL(fileManager: fileManager, createIfNeeded: true)
+            let prefixDirectory = baseDirectory.appendingPathComponent(Self.storagePrefix, isDirectory: true)
 
-            let instanceDirectory = baseDirectory
-                .appendingPathComponent(Self.storagePrefix, isDirectory: true)
-                .appendingPathComponent(sanitizedInstance, isDirectory: true)
+            // Older versions kept every session of an instance in one directory, with no record of
+            // the project that wrote it. Uploading one with this client's API key could credit
+            // another project's data, so those sessions are deleted unread.
+            let unscopedDirectory = prefixDirectory.appendingPathComponent(instanceName.fnv1a64String(),
+                                                                           isDirectory: true)
+            if fileManager.fileExists(atPath: unscopedDirectory.path) {
+                try? fileManager.removeItem(at: unscopedDirectory)
+            }
 
-            guard fileManager.fileExists(atPath: instanceDirectory.path) else {
+            let scopeDirectory = prefixDirectory.appendingPathComponent(scopeDirectoryName, isDirectory: true)
+
+            guard fileManager.fileExists(atPath: scopeDirectory.path) else {
                 return snapshots
             }
 
             let sessionDirs = try fileManager.contentsOfDirectory(
-                at: instanceDirectory,
+                at: scopeDirectory,
                 includingPropertiesForKeys: [.isDirectoryKey],
                 options: [.skipsHiddenFiles]
             )
@@ -221,7 +247,7 @@ actor DiagnosticsStorage {
                 // holding in memory (double counting it on the next flush) and leave the sibling
                 // writing into a directory that no longer exists.
                 if sessionStartAt == currentSessionStartAt
-                    || Self.isLiveSession(Self.sessionKey(instance: sanitizedInstance,
+                    || Self.isLiveSession(Self.sessionKey(scope: scopeDirectoryName,
                                                           sessionStartAt: sessionStartAt)) {
                     continue
                 }
@@ -439,7 +465,7 @@ actor DiagnosticsStorage {
         let baseDirectory = try Storage.rootDirectoryURL(fileManager: fileManager, createIfNeeded: true)
         let directory = baseDirectory
             .appendingPathComponent(Self.storagePrefix, isDirectory: true)
-            .appendingPathComponent(sanitizedInstance, isDirectory: true)
+            .appendingPathComponent(scopeDirectoryName, isDirectory: true)
             .appendingPathComponent(String(sessionStartAt), isDirectory: true)
 
         try fileManager.createDirectory(at: directory,

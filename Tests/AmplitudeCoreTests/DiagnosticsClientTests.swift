@@ -38,6 +38,8 @@ final class DiagnosticsClientTests: XCTestCase {
                                       sessionStartAt: TimeInterval = Date().timeIntervalSince1970 - 3600,
                                       _ body: (DiagnosticsStorage) async -> Void) async {
         let storage = DiagnosticsStorage(instanceName: instanceName,
+                                         apiKey: Self.testApiKey,
+                                         serverZone: .US,
                                          sessionStartAt: sessionStartAt,
                                          logger: OSLogger(logLevel: .error),
                                          shouldStore: true)
