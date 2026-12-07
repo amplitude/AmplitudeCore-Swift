@@ -842,7 +842,7 @@ final class DiagnosticsClientTests: XCTestCase {
         await newSession.stopFlushTimer()
     }
 
-    func testUnreadablePreviousSessionIsUploadedByALaterFlush() async throws {
+    func testLaterFlushUploadsOnlyThePreviousSessionThatWasUnreadable() async throws {
         let previousTimestamp = Date().timeIntervalSince1970 - 3600
         await writePreviousSession(instanceName: testInstanceName, sessionStartAt: previousTimestamp) { storage in
             await storage.increment(name: "locked_counter", size: 7)
@@ -878,9 +878,56 @@ final class DiagnosticsClientTests: XCTestCase {
         await client.initializationTask?.value
         XCTAssertFalse(uploadedCounters.contains { $0["locked_counter"] != nil })
 
+        // A session that appears after the first scan, e.g. from a released client of another project.
+        let laterTimestamp = previousTimestamp + 60
+        await writePreviousSession(instanceName: testInstanceName, sessionStartAt: laterTimestamp) { storage in
+            await storage.increment(name: "later_counter", size: 5)
+        }
+
         try fileManager.setAttributes([.posixPermissions: 0o644], ofItemAtPath: countersPath)
         await client.flush()
         XCTAssertTrue(uploadedCounters.contains { $0["locked_counter"] == 7 })
+        XCTAssertFalse(uploadedCounters.contains { $0["later_counter"] != nil })
+
+        await client.stopFlushTimer()
+    }
+
+    func testLaterFlushLoadsPreviousSessionsWhenTheFirstScanFails() async throws {
+        await writePreviousSession(instanceName: testInstanceName) { storage in
+            await storage.increment(name: "previous_counter", size: 4)
+        }
+
+        let instancePath = try Storage.rootDirectoryURL(fileManager: .default, createIfNeeded: true)
+            .appendingPathComponent("com.amplitude.diagnostics", isDirectory: true)
+            .appendingPathComponent(testInstanceName.fnv1a64String(), isDirectory: true).path
+        let fileManager = FileManager.default
+        try fileManager.setAttributes([.posixPermissions: 0o000], ofItemAtPath: instancePath)
+        defer { try? fileManager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: instancePath) }
+
+        var uploadedCounters: [[String: Double]] = []
+        httpClient.responseHandler = { request in
+            if let body = request.httpBody,
+               let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
+               let counters = json["counters"] as? [String: Double] {
+                uploadedCounters.append(counters)
+            }
+            return TestDiagnosticsHandler.successResponseHandler()(request)
+        }
+
+        let client = DiagnosticsClient(
+            apiKey: Self.testApiKey,
+            instanceName: testInstanceName,
+            enabled: true,
+            sampleRate: 1.0,
+            remoteConfigClient: nil,
+            httpClient: httpClient
+        )
+        await client.initializationTask?.value
+        XCTAssertFalse(uploadedCounters.contains { $0["previous_counter"] != nil })
+
+        try fileManager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: instancePath)
+        await client.flush()
+        XCTAssertTrue(uploadedCounters.contains { $0["previous_counter"] == 4 })
 
         await client.stopFlushTimer()
     }
