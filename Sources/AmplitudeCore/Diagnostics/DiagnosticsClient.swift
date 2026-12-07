@@ -38,7 +38,6 @@ public actor DiagnosticsClient: CoreDiagnostics {
     private var didSetBasicTags: Bool = false
     private var didRecordSampledIn: Bool = false
     private var didRegisterCrashTracking: Bool = false
-    private var didFlushPreviousSession = false
 
     var flushTask: Task<Void, Never>?
     private nonisolated(unsafe) var basicTagsTask: Task<Void, Never>?
@@ -301,12 +300,9 @@ public actor DiagnosticsClient: CoreDiagnostics {
     // MARK: - Initialization Tasks
 
     func flushPreviousSessions() async {
-        guard enabled, !didFlushPreviousSession else { return }
-        didFlushPreviousSession = true
+        guard enabled else { return }
 
         let historicSnapshots = await storage.loadAndClearPreviousSessions()
-        // A session that was unreadable while the device was locked is retried on a later flush.
-        didFlushPreviousSession = await !storage.hasUnreadablePreviousSessions
 
         await withTaskGroup(of: Void.self) { group in
             for snapshot in historicSnapshots {

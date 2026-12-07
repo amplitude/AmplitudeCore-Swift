@@ -27,8 +27,8 @@ actor DiagnosticsStorage {
 
     var shouldStore: Bool = false
 
-    /// Whether the last `loadAndClearPreviousSessions()` left behind a session it could not read.
-    private(set) var hasUnreadablePreviousSessions = false
+    /// Previous sessions the last load could not read, retried by the next load. `nil` until a scan succeeds.
+    private var unreadablePreviousSessions: [URL]?
 
     private var persistenceTask: Task<Void, Never>?
 
@@ -185,12 +185,47 @@ actor DiagnosticsStorage {
         return snapshot
     }
 
-    /// Loads all historic diagnostic data from filesystem and clears those folders
+    /// Loads historic diagnostic data from previous sessions and clears those folders. The first
+    /// successful scan finds the sessions; later calls only retry the ones it could not read yet.
     /// - Returns: Array of diagnostic snapshots from previous sessions
     func loadAndClearPreviousSessions() -> [DiagnosticsSnapshot] {
-        var snapshots: [DiagnosticsSnapshot] = []
-        hasUnreadablePreviousSessions = false
+        guard let sessionDirs = unreadablePreviousSessions ?? scanPreviousSessions() else {
+            return []
+        }
 
+        let fileManager = FileManager.default
+        var snapshots: [DiagnosticsSnapshot] = []
+        var unreadable: [URL] = []
+        for sessionDir in sessionDirs {
+            // Another storage of this instance may have claimed a retried session in the meantime.
+            guard fileManager.fileExists(atPath: sessionDir.path) else { continue }
+
+            let snapshot: DiagnosticsSnapshot?
+            do {
+                snapshot = try loadSnapshot(from: sessionDir)
+            } catch {
+                // `completeUnlessOpen` files cannot be opened while the device is locked.
+                unreadable.append(sessionDir)
+                let nsError = error as NSError
+                logger.debug(message: "DiagnosticsStorage: Keeping unreadable previous session "
+                             + "(\(nsError.domain) \(nsError.code))")
+                continue
+            }
+
+            if let snapshot {
+                snapshots.append(snapshot)
+            }
+
+            try? fileManager.removeItem(at: sessionDir)
+        }
+        unreadablePreviousSessions = unreadable
+
+        return snapshots
+    }
+
+    /// Lists the session directories of this instance that no live storage owns,
+    /// or `nil` if the instance directory cannot be read.
+    private func scanPreviousSessions() -> [URL]? {
         do {
             let fileManager = FileManager.default
             let baseDirectory = try Storage.rootDirectoryURL(fileManager: fileManager, createIfNeeded: true)
@@ -200,7 +235,7 @@ actor DiagnosticsStorage {
                 .appendingPathComponent(sanitizedInstance, isDirectory: true)
 
             guard fileManager.fileExists(atPath: instanceDirectory.path) else {
-                return snapshots
+                return []
             }
 
             let sessionDirs = try fileManager.contentsOfDirectory(
@@ -211,10 +246,10 @@ actor DiagnosticsStorage {
 
             let currentSessionStartAt = String(sessionStartAt)
 
-            for sessionDir in sessionDirs {
+            return sessionDirs.filter { sessionDir in
                 guard let resourceValues = try? sessionDir.resourceValues(forKeys: [.isDirectoryKey]),
                       resourceValues.isDirectory == true else {
-                    continue
+                    return false
                 }
 
                 let sessionStartAt = sessionDir.lastPathComponent
@@ -223,36 +258,14 @@ actor DiagnosticsStorage {
                 // process. Claiming a live sibling's directory would upload data it is still
                 // holding in memory (double counting it on the next flush) and leave the sibling
                 // writing into a directory that no longer exists.
-                if sessionStartAt == currentSessionStartAt
-                    || Self.isLiveSession(Self.sessionKey(instance: sanitizedInstance,
-                                                          sessionStartAt: sessionStartAt)) {
-                    continue
-                }
-
-                let snapshot: DiagnosticsSnapshot?
-                do {
-                    snapshot = try loadSnapshot(from: sessionDir)
-                } catch {
-                    // `completeUnlessOpen` files cannot be opened while the device is locked.
-                    hasUnreadablePreviousSessions = true
-                    let nsError = error as NSError
-                    logger.debug(message: "DiagnosticsStorage: Keeping unreadable previous session "
-                                 + "(\(nsError.domain) \(nsError.code))")
-                    continue
-                }
-
-                if let snapshot {
-                    snapshots.append(snapshot)
-                }
-
-                try? fileManager.removeItem(at: sessionDir)
+                return sessionStartAt != currentSessionStartAt
+                    && !Self.isLiveSession(Self.sessionKey(instance: sanitizedInstance,
+                                                           sessionStartAt: sessionStartAt))
             }
-
         } catch {
             logger.error(message: "DiagnosticsStorage: Failed to load historic data: \(error)")
+            return nil
         }
-
-        return snapshots
     }
 
     /// Loads a single snapshot from a directory
