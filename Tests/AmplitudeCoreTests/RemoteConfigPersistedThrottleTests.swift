@@ -47,6 +47,17 @@ final class RemoteConfigPersistedThrottleTests: XCTestCase {
         XCTAssertEqual(httpClient.requestCount, 1)
     }
 
+    func testDevelopmentStartupFetchesDespiteFreshCache() async throws {
+        let dateProvider = TestDateProvider()
+        let storage = makeStorage()
+        try await storage.setConfig(.init(config: ["old": true], lastFetch: dateProvider.getDate().addingTimeInterval(-60)))
+        httpClient.responseHandler = TestRemoteConfigHandler.successResponseHandler()
+        let client = makeClient(storage: storage, dateProvider: dateProvider, isReleaseBuild: false)
+
+        await expectConfig(from: client, mode: .waitForRemote(), source: .remote)
+        XCTAssertEqual(httpClient.requestCount, 1)
+    }
+
     func testPersistedCooldownExpiresAtFifteenMinutesAndRefreshReachesSubscribers() async throws {
         let dateProvider = TestDateProvider()
         let cached = RemoteConfigClient.RemoteConfigInfo(config: ["config": true], lastFetch: dateProvider.getDate())
@@ -151,7 +162,13 @@ final class RemoteConfigPersistedThrottleTests: XCTestCase {
         return RemoteConfigUserDefaultsStorage(instanceName: instanceName, apiKey: RemoteConfigTests.apiKey, serverZone: .US)
     }
 
-    private func makeClient(storage: RemoteConfigStorage, dateProvider: DateProvider = DateProvider()) -> RemoteConfigClient {
+    private func makeClient(storage: RemoteConfigStorage,
+                            dateProvider: DateProvider = DateProvider(),
+                            isReleaseBuild: Bool = true) -> RemoteConfigClient {
+        let previousOverride = AppEnvironment.releaseBuildOverrideForTesting
+        AppEnvironment.releaseBuildOverrideForTesting = isReleaseBuild
+        defer { AppEnvironment.releaseBuildOverrideForTesting = previousOverride }
+
         return RemoteConfigClient(apiKey: RemoteConfigTests.apiKey,
                                   serverUrl: RemoteConfigTests.serverUrl,
                                   storage: storage,

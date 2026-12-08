@@ -20,7 +20,7 @@ public actor RemoteConfigClient: NSObject {
         // Recieve all config updates as they occur
         case all
 
-        /// Delivers persisted config fetched within the last 15 minutes with source `.cache`,
+        /// In release builds, delivers persisted config fetched within the last 15 minutes with source `.cache`,
         /// without making a network request. Otherwise, waits up to the given timeout
         /// for a remote response and falls back to cached config if available.
         case waitForRemote(timeout: TimeInterval = 3)
@@ -157,8 +157,12 @@ public actor RemoteConfigClient: NSObject {
 
         super.init()
 
+        let isReleaseBuild = AppEnvironment.isReleaseBuild
         fetchRemoteTask = Task.detached { [fetchLocalTask, httpClient = self.httpClient, serverUrl, apiKey, maxRetryDelay, dateProvider, weak self] in
-            if let cached = try? await fetchLocalTask.value, Self.isFresh(cached, at: dateProvider.getDate()) {
+            // Fetch on startup in development so developers can see server changes immediately.
+            if isReleaseBuild,
+               let cached = try? await fetchLocalTask.value,
+               Self.isFresh(cached, at: dateProvider.getDate()) {
                 return FetchResult(configInfo: cached, source: .cache)
             }
             let config = try await Self.fetch(httpClient: httpClient,
