@@ -293,9 +293,10 @@ public actor RemoteConfigClient: NSObject {
     }
 
     /**
-     Requests that the Remote config client updates its configs.
-     Successful configs are reused for fifteen minutes, including persisted configs
-     loaded by a newly created client.
+     Requests a remote config refresh. Refreshes honor the 15-minute cooldown after a successful fetch in all builds.
+
+     At startup, release builds reuse persisted config fetched within the last 15 minutes.
+     Non-release builds attempt a network fetch even when the persisted config is fresh.
      */
     public nonisolated func updateConfigs() {
         Task.detached { [weak self] in
