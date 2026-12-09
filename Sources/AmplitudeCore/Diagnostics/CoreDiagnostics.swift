@@ -88,7 +88,7 @@ struct DiagnosticsEvent: Codable, Sendable {
     let time: TimeInterval
     let eventProperties: [String: any Sendable]?
 
-    enum CodingKeys: String, CodingKey {
+    enum CodingKeys: String, LogSafeCodingKey {
         case eventName = "event_name"
         case time
         case eventProperties = "event_properties"
@@ -128,6 +128,10 @@ struct HistogramStats: Codable {
     var max: Double
     var sum: Double
 
+    private enum CodingKeys: String, LogSafeCodingKey {
+        case count, min, max, sum
+    }
+
     init(count: Int = 0,
          min: Double = Double.infinity,
          max: Double = -Double.infinity,
@@ -145,6 +149,10 @@ struct HistogramResult: Codable {
     let min: Double
     let max: Double
     let avg: Double
+
+    private enum CodingKeys: String, LogSafeCodingKey {
+        case count, min, max, avg
+    }
 }
 
 struct DiagnosticsSnapshot: Sendable {
@@ -159,4 +167,8 @@ struct DiagnosticsPayload: Codable {
     let counters: [String: Int]
     let histogram: [String: HistogramResult]
     let events: [DiagnosticsEvent]
+
+    private enum CodingKeys: String, LogSafeCodingKey {
+        case tags, counters, histogram, events
+    }
 }

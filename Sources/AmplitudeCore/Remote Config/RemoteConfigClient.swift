@@ -484,6 +484,21 @@ public actor RemoteConfigClient: NSObject {
 }
 
 @available(macOS 10.15, iOS 13.0, watchOS 6.0, tvOS 13.0, *)
+@_spi(Internal)
+extension RemoteConfigClient.RemoteConfigError: SanitizableError {
+    public var sanitizedDescription: String {
+        switch self {
+        case .notInCache: return "RemoteConfigError: notInCache"
+        case .invalidServerURL: return "RemoteConfigError: invalidServerURL"
+        case .invalidApiKey: return "RemoteConfigError: invalidApiKey"
+        case .badResponse: return "RemoteConfigError: badResponse"
+        case .preInit: return "RemoteConfigError: preInit"
+        case .cancelled: return "RemoteConfigError: cancelled"
+        }
+    }
+}
+
+@available(macOS 10.15, iOS 13.0, watchOS 6.0, tvOS 13.0, *)
 final class RemoteConfigUserDefaultsStorage: RemoteConfigStorage, @unchecked Sendable {
 
     private struct Keys {
