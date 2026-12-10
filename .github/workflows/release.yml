@@ -50,8 +50,8 @@ jobs:
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
           repository: amplitude/swift-create-xcframework
-          # amplitude/swift-create-xcframework#6 (privacy manifests) and #12 (visionOS deployment target).
-          ref: 718894556694cded2e512635efdd89b554fe045b
+          # master with amplitude/swift-create-xcframework#12 (visionOS deployment target) and #13 (privacy manifests).
+          ref: 2d4a909e4a05a8bb1894784e5408d003a6b2a8d2
           path: swift-create-xcframework
 
       - name: Compute custom cache key
