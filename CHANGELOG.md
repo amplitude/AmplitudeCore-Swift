@@ -1,3 +1,16 @@
+## [1.6.3](https://github.com/amplitude/AmplitudeCore-Swift/compare/v1.6.2...v1.6.3) (2026-12-10)
+
+
+### Bug Fixes
+
+* sanitize diagnostic errors without losing context ([#126](https://github.com/amplitude/AmplitudeCore-Swift/issues/126)) ([3f28093](https://github.com/amplitude/AmplitudeCore-Swift/commit/3f28093c06ae2cb687f60a6851f6150d64adaf1c))
+* set the visionOS deployment target in release XCFrameworks ([#136](https://github.com/amplitude/AmplitudeCore-Swift/issues/136)) ([5bcc575](https://github.com/amplitude/AmplitudeCore-Swift/commit/5bcc575a3619d268ed7e7527bda27e78e23338a2)), closes [amplitude/swift-create-xcframework#12](https://github.com/amplitude/swift-create-xcframework/issues/12) [amplitude/swift-create-xcframework#13](https://github.com/amplitude/swift-create-xcframework/issues/13)
+
+
+### Performance Improvements
+
+* persist remote config throttle for 15 minutes ([#127](https://github.com/amplitude/AmplitudeCore-Swift/issues/127)) ([8ccfda6](https://github.com/amplitude/AmplitudeCore-Swift/commit/8ccfda6430d7893050abd20a6493fedf371a5203))
+
 ## [1.6.2](https://github.com/amplitude/AmplitudeCore-Swift/compare/v1.6.1...v1.6.2) (2026-12-03)
 
 

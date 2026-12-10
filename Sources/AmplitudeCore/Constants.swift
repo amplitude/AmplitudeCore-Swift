@@ -7,7 +7,7 @@
 
 struct Constants {
     static let SDK_LIBRARY = "amplitudecore-swift"
-    static let SDK_VERSION = "1.6.2"
+    static let SDK_VERSION = "1.6.3"
 
     struct RemoteConfig {
         struct Key {
