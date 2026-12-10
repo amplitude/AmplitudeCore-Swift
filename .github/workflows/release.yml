@@ -50,8 +50,8 @@ jobs:
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
           repository: amplitude/swift-create-xcframework
-          # Pin the privacy-manifest resource support merged in #6.
-          ref: 4a5fc8629e019e27d6413a82ddcc234a63c2721a
+          # master with amplitude/swift-create-xcframework#12 (visionOS deployment target) and #13 (privacy manifests).
+          ref: 2d4a909e4a05a8bb1894784e5408d003a6b2a8d2
           path: swift-create-xcframework
 
       - name: Compute custom cache key
@@ -125,6 +125,9 @@ jobs:
             exit 1
           fi
           echo "OK: no .xctoolchain rpath in any AmplitudeCore xcframework slice"
+
+      - name: Assert deployment targets in xcframeworks
+        run: scripts/check-xcframework-deployment-targets.sh AmplitudeCore.zip AmplitudeCoreNoUIKit.zip
 
       - name: Update Checksum
         run: |
