@@ -24,47 +24,7 @@ module.exports = {
           { "path": "AmplitudeCoreNoUIKit.zip" },
         ]
       }],
-      [
-        "semantic-release-replace-plugin",
-        {
-          "replacements": [
-            {
-              "files": ["Package.swift", "Package@swift-6.4.swift"],
-              "from": "https://github.com/amplitude/AmplitudeCore-Swift/releases/download/v.*/AmplitudeCore",
-              "to": "https://github.com/amplitude/AmplitudeCore-Swift/releases/download/v${nextRelease.version}/AmplitudeCore",
-              "results": [
-                {
-                  "file": "Package.swift",
-                  "hasChanged": true,
-                  "numMatches": 2,
-                  "numReplacements": 2
-                },
-                {
-                  "file": "Package@swift-6.4.swift",
-                  "hasChanged": true,
-                  "numMatches": 2,
-                  "numReplacements": 2
-                }
-              ],
-              "countMatches": true
-            },
-            {
-              "files": ["Sources/AmplitudeCore/Constants.swift"],
-              "from": "SDK_VERSION = \".*\"",
-              "to": "SDK_VERSION = \"${nextRelease.version}\"",
-              "results": [
-                {
-                  "file": "Sources/AmplitudeCore/Constants.swift",
-                  "hasChanged": true,
-                  "numMatches": 1,
-                  "numReplacements": 1
-                }
-              ],
-              "countMatches": true
-            },
-          ]
-        }
-      ],
+      "./scripts/release/update-version.js",
       ["@semantic-release/exec", {
         "prepareCmd": "cat docs/Carthage/AmplitudeCore.json | jq --arg RELEASE '${nextRelease.version}' '. + {$RELEASE: \"https://github.com/amplitude/AmplitudeCore-Swift/releases/download/v\\($RELEASE)/AmplitudeCore.zip\"}' > docs/Carthage/AmplitudeCore.json.tmp && mv docs/Carthage/AmplitudeCore.json.tmp docs/Carthage/AmplitudeCore.json"
       }],
