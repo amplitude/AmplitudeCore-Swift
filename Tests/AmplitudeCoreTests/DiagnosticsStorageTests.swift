@@ -449,6 +449,7 @@ final class DiagnosticsStorageTests: XCTestCase {
             await previousStorage.increment(name: "persisted_counter", size: 42)
             await previousStorage.persistIfNeeded()
         }
+        try await waitUntilSessionEnds(instanceName: testInstanceName, sessionStartAt: testTimestamp - 1)
 
         let newStorage = DiagnosticsStorage(
             instanceName: testInstanceName,
@@ -474,7 +475,7 @@ final class DiagnosticsStorageTests: XCTestCase {
         // Simulate a restart by creating a new storage with a newer timestamp
         // It will load the old session's data as "historic". Releasing the previous storage is
         // part of the simulation: a session that is still live is deliberately never claimed.
-        storage = nil
+        try await releaseStorage()
         let newTimestamp = testTimestamp + 1
         let newStorage = DiagnosticsStorage(
             instanceName: testInstanceName,
@@ -511,7 +512,7 @@ final class DiagnosticsStorageTests: XCTestCase {
 
         // Simulate restart with newer timestamp. Releasing the previous storage is part of the
         // simulation: a session that is still live is deliberately never claimed.
-        storage = nil
+        try await releaseStorage()
         let newTimestamp = testTimestamp + 1
         let newStorage = DiagnosticsStorage(
             instanceName: testInstanceName,
@@ -547,7 +548,7 @@ final class DiagnosticsStorageTests: XCTestCase {
 
         // Simulate restart with newer timestamp. Releasing the previous storage is part of the
         // simulation: a session that is still live is deliberately never claimed.
-        storage = nil
+        try await releaseStorage()
         let newTimestamp = testTimestamp + 1
         let newStorage = DiagnosticsStorage(
             instanceName: testInstanceName,
@@ -590,7 +591,7 @@ final class DiagnosticsStorageTests: XCTestCase {
 
         // Simulate restart with newer timestamp. Releasing the previous storage is part of the
         // simulation: a session that is still live is deliberately never claimed.
-        storage = nil
+        try await releaseStorage()
         let newTimestamp = testTimestamp + 1
         let newStorage = DiagnosticsStorage(
             instanceName: testInstanceName,
@@ -648,6 +649,7 @@ final class DiagnosticsStorageTests: XCTestCase {
             await oldStorage.recordEvent(name: "rotated_event", properties: ["key": "value"])
             await oldStorage.persistIfNeeded()
         }
+        try await waitUntilSessionEnds(instanceName: instanceName, sessionStartAt: oldTimestamp)
 
         let fileManager = FileManager.default
         let baseDirectory = try Storage.rootDirectoryURL(fileManager: fileManager, createIfNeeded: true)
@@ -702,7 +704,7 @@ final class DiagnosticsStorageTests: XCTestCase {
 
         // Simulate restart with newer timestamp. Releasing the previous storage is part of the
         // simulation: a session that is still live is deliberately never claimed.
-        storage = nil
+        try await releaseStorage()
         let newTimestamp = testTimestamp + 1
         let newStorage = DiagnosticsStorage(
             instanceName: testInstanceName,
@@ -754,6 +756,7 @@ final class DiagnosticsStorageTests: XCTestCase {
             await oldStorage.recordHistogram(name: "old_metric", value: 123.0)
             await oldStorage.persistIfNeeded()
         }
+        try await waitUntilSessionEnds(instanceName: testInstanceName, sessionStartAt: oldTimestamp)
 
         // Now load historic data with new storage (different timestamp)
         let snapshots = await storage.loadAndClearPreviousSessions()
@@ -796,6 +799,9 @@ final class DiagnosticsStorageTests: XCTestCase {
             await oldStorage.persistIfNeeded()
 
             // Don't clean up here - let loadAndClearHistoricData do it
+        }
+        for timestamp in timestamps {
+            try await waitUntilSessionEnds(instanceName: testInstanceName, sessionStartAt: timestamp)
         }
 
         // Load all historic data
@@ -873,6 +879,7 @@ final class DiagnosticsStorageTests: XCTestCase {
             await previous.increment(name: "previous_counter", size: 3)
             await previous.persistIfNeeded()
         }
+        try await waitUntilSessionEnds(instanceName: testInstanceName, sessionStartAt: previousTimestamp)
 
         let previousDirectory = try sessionDirectoryURL(instanceName: testInstanceName,
                                                         sessionStartAt: previousTimestamp)
@@ -986,6 +993,28 @@ final class DiagnosticsStorageTests: XCTestCase {
     }
 
     // MARK: - Util
+
+    /// Ends the session of `storage` from setUp, as a relaunch would.
+    private func releaseStorage(file: StaticString = #filePath, line: UInt = #line) async throws {
+        storage = nil
+        try await waitUntilSessionEnds(instanceName: testInstanceName, sessionStartAt: testTimestamp,
+                                       file: file, line: line)
+    }
+
+    /// Waits until no storage for this session is alive any more. Dropping the last reference is
+    /// not enough: the persistence timer holds a strong reference while it persists, so if it fires
+    /// around the release, deinit (which ends the session) runs a moment later on the timer's
+    /// thread. A session that is still live is deliberately never claimed.
+    private func waitUntilSessionEnds(instanceName: String, sessionStartAt: TimeInterval,
+                                      file: StaticString = #filePath, line: UInt = #line) async throws {
+        let deadline = Date().addingTimeInterval(10)
+        while DiagnosticsStorage.isLiveSession(instanceName: instanceName, sessionStartAt: sessionStartAt) {
+            guard Date() < deadline else {
+                return XCTFail("Session is still live 10 s after its storage was released", file: file, line: line)
+            }
+            try await Task.sleep(nanoseconds: NSEC_PER_MSEC)
+        }
+    }
 
     private func sessionDirectoryURL(instanceName: String, sessionStartAt: TimeInterval) throws -> URL {
         let baseDirectory = try Storage.rootDirectoryURL(fileManager: .default, createIfNeeded: true)
@@ -1164,7 +1193,7 @@ final class DiagnosticsStorageTests: XCTestCase {
 
         // Create new storage to check if data was persisted. The previous storage is released
         // first: a session that is still live is deliberately never claimed.
-        storage = nil
+        try await releaseStorage()
         let newStorage = DiagnosticsStorage(
             instanceName: testInstanceName,
             sessionStartAt: testTimestamp + 1,
@@ -1213,7 +1242,7 @@ final class DiagnosticsStorageTests: XCTestCase {
         // that is still live is deliberately never claimed, and `storage` from setUp shares this
         // session's timestamp.
         storageToEnable = nil
-        storage = nil
+        try await releaseStorage()
 
         let newStorage = DiagnosticsStorage(
             instanceName: testInstanceName,

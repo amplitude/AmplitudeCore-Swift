@@ -91,6 +91,12 @@ actor DiagnosticsStorage {
         return liveSessions[key] != nil
     }
 
+    /// Whether a storage for this session is still alive in this process.
+    static func isLiveSession(instanceName: String, sessionStartAt: TimeInterval) -> Bool {
+        isLiveSession(sessionKey(instance: instanceName.fnv1a64String(),
+                                 sessionStartAt: String(sessionStartAt)))
+    }
+
     func setShouldStore(_ shouldStore: Bool) {
         self.shouldStore = shouldStore
         if shouldStore {
@@ -561,8 +567,7 @@ actor DiagnosticsStorage {
             try? await Task.sleep(nanoseconds: interval)
             guard !Task.isCancelled else { return }
 
-            await self?.markPersistenceTimerFinished()
-            await self?.persistIfNeeded()
+            await self?.persistOnTimer()
         }
     }
 
@@ -571,8 +576,11 @@ actor DiagnosticsStorage {
         persistenceTask = nil
     }
 
-    private func markPersistenceTimerFinished() {
+    /// Clears the timer and persists in one actor turn, so once the timer reads as cleared its
+    /// persist has already run, and `waitForPendingPersistenceTask()` can't return in between.
+    private func persistOnTimer() {
         persistenceTask = nil
+        persistIfNeeded()
     }
 
     func waitForPendingPersistenceTask() async throws {
