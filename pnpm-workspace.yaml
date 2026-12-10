@@ -1,0 +1,6 @@
+minimumReleaseAge: 10080
+trustPolicy: no-downgrade
+
+overrides:
+  # The explicit plugin list publishes Swift artifacts to GitHub only.
+  "semantic-release>@semantic-release/npm": "-"

@@ -141,6 +141,17 @@ jobs:
           sed -i '' -E "/AmplitudeCoreNoUIKit\.zip/,/checksum:/ s/(checksum: \")[^\"]*(\")/\1$CHECKSUM\2/" Package.swift && \
           sed -i '' -E "/AmplitudeCoreNoUIKit\.zip/,/checksum:/ s/(checksum: \")[^\"]*(\")/\1$CHECKSUM\2/" Package@swift-6.4.swift
 
+      - name: Set up Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: "24.24.0"
+          package-manager-cache: false
+
+      - name: Install release dependencies
+        run: |
+          corepack install
+          corepack pnpm install --frozen-lockfile
+
       - name: Semantic Release --dry-run
         if: ${{ github.event.inputs.dryRun == 'true'}}
         env:
@@ -150,8 +161,7 @@ jobs:
           GIT_COMMITTER_NAME: amplitude-sdk-bot
           GIT_COMMITTER_EMAIL: amplitude-sdk-bot@users.noreply.github.com
         run: |
-          npm ci
-          npm exec semantic-release -- --dry-run
+          corepack pnpm exec semantic-release --dry-run
 
       - name: Semantic Release
         if: ${{ github.event.inputs.dryRun == 'false'}}
@@ -162,5 +172,4 @@ jobs:
           GIT_COMMITTER_NAME: amplitude-sdk-bot
           GIT_COMMITTER_EMAIL: amplitude-sdk-bot@users.noreply.github.com
         run: |
-          npm ci
-          npm exec semantic-release
+          corepack pnpm exec semantic-release
