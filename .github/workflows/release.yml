@@ -129,6 +129,9 @@ jobs:
       - name: Assert deployment targets in xcframeworks
         run: scripts/check-xcframework-deployment-targets.sh AmplitudeCore.zip AmplitudeCoreNoUIKit.zip
 
+      - name: Assert privacy manifests in xcframeworks
+        run: scripts/check-xcframework-privacy-manifests.sh AmplitudeCore.zip AmplitudeCoreNoUIKit.zip
+
       - name: Update Checksum
         run: |
           CHECKSUM=$(xcrun swift package compute-checksum AmplitudeCore.zip) && \
