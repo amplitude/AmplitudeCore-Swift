@@ -1122,27 +1122,53 @@ final class DiagnosticsClientTests: XCTestCase {
         XCTAssertEqual(crashEvents.count, 1)
     }
 
-    func testCrashEvent_reportFromOlderVersionOmitsImagePaths() async throws {
-        // Older versions wrote the full dli_fname path for each binary image.
-        CrashCatcher.writeFakeCrashReport("""
-        Fatal Signal: SIGSEGV (11)
-        Call Stack:
-          0  Shop  0x100004000  main + 16
+    func testCrashEvent_reportFileFromOlderVersionUploadsWithoutImagePaths() async throws {
+        CrashCatcher.writeFakeCrashReport(Self.legacyCrashReport)
 
-        Binary Images:
-        0x100000000  /private/var/containers/Bundle/Application/1A2B3C4D-PATH-MARKER/Shop.app/Shop
-
-        """)
+        var bodies: [Data] = []
+        httpClient.responseHandler = { request in
+            if let body = request.httpBody {
+                bodies.append(body)
+            }
+            return TestDiagnosticsHandler.successResponseHandler()(request)
+        }
 
         let client = makeDiagnosticsClient()
         await client.initializationTask?.value
         await client.updateConfig(enableCrashTracking: true)
+        await client.flush()
 
-        let crashEvents = await client.storage.events.filter { $0.eventName == "analytics.crash" }
-        XCTAssertEqual(crashEvents.count, 1)
-        let report = try XCTUnwrap(crashEvents.first?.eventProperties?["report"] as? String)
-        XCTAssertFalse(report.contains("PATH-MARKER"))
-        XCTAssertTrue(report.hasSuffix("Binary Images:\n0x100000000  Shop\n"))
+        let reports = try uploadedCrashReports(in: bodies)
+        XCTAssertEqual(reports.count, 1)
+        XCTAssertFalse(bodies.contains { $0.range(of: Data("PATH-MARKER".utf8)) != nil })
+        XCTAssertTrue(try XCTUnwrap(reports.first).hasSuffix("Binary Images:\n0x100000000  Shop\n"))
+    }
+
+    func testPreviousSessionCrashEventFromOlderVersionUploadsWithoutImagePaths() async throws {
+        // An older version read its crash report into a crash event, persisted it, and exited before the
+        // 300 s flush, so this launch uploads the event as written.
+        await writePreviousSession(instanceName: testInstanceName) { storage in
+            await storage.recordEvent(name: "analytics.crash", properties: ["report": Self.legacyCrashReport])
+        }
+
+        var bodies: [Data] = []
+        let uploaded = XCTestExpectation(description: "Previous session uploaded")
+        uploaded.assertForOverFulfill = false
+        httpClient.responseHandler = { request in
+            if let body = request.httpBody {
+                bodies.append(body)
+                uploaded.fulfill()
+            }
+            return TestDiagnosticsHandler.successResponseHandler()(request)
+        }
+
+        let client = makeDiagnosticsClient()
+        await client.initializationTask?.value
+        await fulfillment(of: [uploaded], timeout: 5.0)
+
+        let report = try XCTUnwrap(try uploadedCrashReports(in: bodies).first)
+        XCTAssertFalse(bodies.contains { $0.range(of: Data("PATH-MARKER".utf8)) != nil })
+        XCTAssertTrue(report.hasSuffix("Binary Images:\n0x100000000  Shop\n"), report)
     }
 
     func testDidLastRunCrash_twoClientsRemainConsistentAcrossInitializationTiming() async throws {
@@ -1213,6 +1239,28 @@ final class DiagnosticsClientTests: XCTestCase {
     }
 
     // MARK: - Util
+
+    // Older versions wrote the full dli_fname path for each binary image.
+    static let legacyCrashReport = """
+    Fatal Signal: SIGSEGV (11)
+    Call Stack:
+      0  Shop  0x100004000  main + 16
+
+    Binary Images:
+    0x100000000  /private/var/containers/Bundle/Application/1A2B3C4D-PATH-MARKER/Shop.app/Shop
+
+    """
+
+    private func uploadedCrashReports(in bodies: [Data]) throws -> [String] {
+        try bodies.flatMap { body -> [String] in
+            let json = try XCTUnwrap(try JSONSerialization.jsonObject(with: body) as? [String: Any])
+            let events = json["events"] as? [[String: Any]] ?? []
+            return events.compactMap { event in
+                guard event["event_name"] as? String == "analytics.crash" else { return nil }
+                return (event["event_properties"] as? [String: Any])?["report"] as? String
+            }
+        }
+    }
 
     private func makeDiagnosticsClient(instanceName: String? = nil,
                                        logger: CoreLogger = OSLogger(logLevel: .error)) -> DiagnosticsClient {

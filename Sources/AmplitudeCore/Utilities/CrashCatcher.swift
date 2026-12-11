@@ -112,7 +112,7 @@ class CrashCatcher {
             let crashReason = String(data: data, encoding: .utf8)
                 ?? String(data: data, encoding: .ascii)
                 ?? String(decoding: data, as: UTF8.self)
-            report = crashReason.isEmpty ? nil : removingImagePaths(from: crashReason)
+            report = crashReason.isEmpty ? nil : crashReason
         } catch {
             report = nil
         }
@@ -121,8 +121,8 @@ class CrashCatcher {
         try? FileManager.default.removeItem(at: crashReportPath)
     }
 
-    /// Older versions wrote full image paths under "Binary Images:". Keeps only each image's basename,
-    /// so a report left by an older version is uploaded without them.
+    /// Older versions wrote full image paths under "Binary Images:". Keeps only each image's basename.
+    /// `DiagnosticsClient` applies it to every crash event it uploads.
     static func removingImagePaths(from report: String) -> String {
         guard let header = report.range(of: binaryImagesHeader.description) else {
             return report
