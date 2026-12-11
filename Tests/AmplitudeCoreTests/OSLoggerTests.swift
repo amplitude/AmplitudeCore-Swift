@@ -3,6 +3,7 @@
 //  AmplitudeCore
 //
 
+import OSLog
 import XCTest
 @testable import AmplitudeCore
 
@@ -57,5 +58,33 @@ final class OSLoggerTests: XCTestCase {
         for configured in messageLevels {
             XCTAssertFalse(OSLogger(logLevel: configured).shouldLog(.off))
         }
+    }
+
+    func testPublicMethodsWriteOnlyAllowedLevels() {
+        let written = WrittenLines()
+        let warnLogger = OSLogger(logLevel: .warn, sink: { written.append($0, $1) })
+        let offLogger = OSLogger(logLevel: .off, sink: { written.append($0, $1) })
+
+        warnLogger.error(message: "e")
+        warnLogger.warn(message: "w")
+        warnLogger.log(message: "l")
+        warnLogger.debug(message: "d")
+        offLogger.error(message: "off")
+
+        XCTAssertEqual(written.lines.map(\.line), ["ERROR: e", "WARN: w"])
+        XCTAssertEqual(written.lines.map(\.type), [.error, .default])
+    }
+}
+
+private final class WrittenLines: @unchecked Sendable {
+    private let lock = NSLock()
+    private var written: [(type: OSLogType, line: String)] = []
+
+    var lines: [(type: OSLogType, line: String)] {
+        lock.withLock { written }
+    }
+
+    func append(_ type: OSLogType, _ line: String) {
+        lock.withLock { written.append((type, line)) }
     }
 }
