@@ -112,13 +112,34 @@ class CrashCatcher {
             let crashReason = String(data: data, encoding: .utf8)
                 ?? String(data: data, encoding: .ascii)
                 ?? String(decoding: data, as: UTF8.self)
-            report = crashReason.isEmpty ? nil : crashReason
+            report = crashReason.isEmpty ? nil : removingImagePaths(from: crashReason)
         } catch {
             report = nil
         }
 
         previousCrashState = .pending(report)
         try? FileManager.default.removeItem(at: crashReportPath)
+    }
+
+    /// Older versions wrote full image paths under "Binary Images:". Keeps only each image's basename,
+    /// so a report left by an older version is uploaded without them.
+    static func removingImagePaths(from report: String) -> String {
+        guard let header = report.range(of: binaryImagesHeader.description) else {
+            return report
+        }
+
+        let images = report[header.upperBound...]
+            .split(separator: "\n", omittingEmptySubsequences: false)
+            .map { line -> String in
+                // Each line is "0x<load address>  <image>".
+                guard let separator = line.range(of: "  "),
+                      let lastSlash = line[separator.upperBound...].lastIndex(of: "/") else {
+                    return String(line)
+                }
+                return String(line[..<separator.upperBound] + line[line.index(after: lastSlash)...])
+            }
+
+        return String(report[..<header.upperBound]) + images.joined(separator: "\n")
     }
 
     /// Registers signal handlers. Thread-safe. Call once at app launch.
@@ -236,11 +257,10 @@ class CrashCatcher {
     private static let binaryImagesHeader: StaticString = "\nBinary Images:\n"
     private static let maxStackFrames = 64
     private static let maxBinaryImages = 64
+    private static let maxImageNameLength = 255 // NAME_MAX
 
     private static func saveSignalCrashReport(_ signal: Int32, info: UnsafeMutablePointer<__siginfo>?) {
         guard crashFilePathLength > 0 else { return }
-
-        let signalMarker = signalMarkers[signal] ?? signalMarkerUNKNOWN
 
         crashFilePathBuffer.withUnsafeBufferPointer { pathBuffer in
             guard let pathPtr = pathBuffer.baseAddress else { return }
@@ -248,31 +268,38 @@ class CrashCatcher {
             let fd = open(pathPtr, O_CREAT | O_WRONLY | O_TRUNC, 0o644)
             guard fd >= 0 else { return }
 
-            signalMarker.withUTF8Buffer { _ = write(fd, $0.baseAddress, $0.count) }
-            writeSignalNumber(fd: fd, signal: signal)
-
-            if let info = info?.pointee {
-                writeSignalInfo(fd: fd, code: info.si_code, address: info.si_addr)
-            }
-
-            stackTraceHeader.withUTF8Buffer { _ = write(fd, $0.baseAddress, $0.count) }
-
-            var callStack = [UnsafeMutableRawPointer?](repeating: nil, count: maxStackFrames)
-            let frameCount = backtrace(&callStack, Int32(maxStackFrames))
-
-            var binaryImages: [(base: UnsafeRawPointer, name: UnsafePointer<CChar>)] = []
-            binaryImages.reserveCapacity(maxBinaryImages)
-
-            if frameCount > 0 {
-                writeStackFrames(fd: fd, frames: &callStack, count: Int(frameCount), binaryImages: &binaryImages)
-            }
-
-            if !binaryImages.isEmpty {
-                writeBinaryImages(fd: fd, images: binaryImages)
-            }
+            writeCrashReport(to: fd, signal: signal, info: info)
 
             fsync(fd)
             close(fd)
+        }
+    }
+
+    /// Writes the report for `signal` and the calling thread's stack to `descriptor`. Called from the signal handler.
+    static func writeCrashReport(to descriptor: Int32, signal: Int32, info: UnsafeMutablePointer<__siginfo>?) {
+        let signalMarker = signalMarkers[signal] ?? signalMarkerUNKNOWN
+
+        signalMarker.withUTF8Buffer { _ = write(descriptor, $0.baseAddress, $0.count) }
+        writeSignalNumber(fd: descriptor, signal: signal)
+
+        if let info = info?.pointee {
+            writeSignalInfo(fd: descriptor, code: info.si_code, address: info.si_addr)
+        }
+
+        stackTraceHeader.withUTF8Buffer { _ = write(descriptor, $0.baseAddress, $0.count) }
+
+        var callStack = [UnsafeMutableRawPointer?](repeating: nil, count: maxStackFrames)
+        let frameCount = backtrace(&callStack, Int32(maxStackFrames))
+
+        var binaryImages: [(base: UnsafeRawPointer, name: UnsafePointer<CChar>)] = []
+        binaryImages.reserveCapacity(maxBinaryImages)
+
+        if frameCount > 0 {
+            writeStackFrames(fd: descriptor, frames: &callStack, count: Int(frameCount), binaryImages: &binaryImages)
+        }
+
+        if !binaryImages.isEmpty {
+            writeBinaryImages(fd: descriptor, images: binaryImages)
         }
     }
 
@@ -352,7 +379,9 @@ class CrashCatcher {
                 _ = write(fd, buf.baseAddress, len)
             }
             writeStatic(fd, "  ")
-            _ = write(fd, image.name, strlen(image.name))
+            // The full image path holds the app container UUID and app name; the basename is enough
+            // to match the image to its dSYM.
+            writeBasename(fd, image.name, maxLength: maxImageNameLength)
             writeStatic(fd, "\n")
         }
     }
@@ -363,14 +392,14 @@ class CrashCatcher {
         str.withUTF8Buffer { _ = write(fd, $0.baseAddress, $0.count) }
     }
 
-    private static func writeBasename(_ fd: Int32, _ path: UnsafePointer<CChar>) {
+    private static func writeBasename(_ fd: Int32, _ path: UnsafePointer<CChar>, maxLength: Int = 40) {
         var lastSlash = path
         var ptr = path
         while ptr.pointee != 0 {
             if ptr.pointee == 0x2F { lastSlash = ptr.advanced(by: 1) }
             ptr = ptr.advanced(by: 1)
         }
-        _ = write(fd, lastSlash, min(strlen(lastSlash), 40))
+        _ = write(fd, lastSlash, min(strlen(lastSlash), maxLength))
     }
 
     private static func formatUInt(_ value: UInt, buffer: inout UnsafeMutableBufferPointer<UInt8>) -> Int {

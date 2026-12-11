@@ -1122,6 +1122,29 @@ final class DiagnosticsClientTests: XCTestCase {
         XCTAssertEqual(crashEvents.count, 1)
     }
 
+    func testCrashEvent_reportFromOlderVersionOmitsImagePaths() async throws {
+        // Older versions wrote the full dli_fname path for each binary image.
+        CrashCatcher.writeFakeCrashReport("""
+        Fatal Signal: SIGSEGV (11)
+        Call Stack:
+          0  Shop  0x100004000  main + 16
+
+        Binary Images:
+        0x100000000  /private/var/containers/Bundle/Application/1A2B3C4D-PATH-MARKER/Shop.app/Shop
+
+        """)
+
+        let client = makeDiagnosticsClient()
+        await client.initializationTask?.value
+        await client.updateConfig(enableCrashTracking: true)
+
+        let crashEvents = await client.storage.events.filter { $0.eventName == "analytics.crash" }
+        XCTAssertEqual(crashEvents.count, 1)
+        let report = try XCTUnwrap(crashEvents.first?.eventProperties?["report"] as? String)
+        XCTAssertFalse(report.contains("PATH-MARKER"))
+        XCTAssertTrue(report.hasSuffix("Binary Images:\n0x100000000  Shop\n"))
+    }
+
     func testDidLastRunCrash_twoClientsRemainConsistentAcrossInitializationTiming() async throws {
         CrashCatcher.writeFakeCrashReport("Fatal Signal: SIGABRT (6)")
 
