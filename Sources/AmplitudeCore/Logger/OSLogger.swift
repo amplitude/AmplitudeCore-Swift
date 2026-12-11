@@ -34,7 +34,7 @@ public final class OSLogger: CoreLogger {
     }
 
     public func log(_ logLevel: LogLevel, _ message: String) {
-        guard logLevel >= self.logLevel else {
+        guard shouldLog(logLevel) else {
             return
         }
 
@@ -53,5 +53,11 @@ public final class OSLogger: CoreLogger {
         }
 
         os_log("%@: %@", log: logger, type: logType, logLevel.logPrefix, message)
+    }
+
+    // A message is written when it is no more verbose than the configured level.
+    // `.off` is not a message level, and an `.off` logger writes nothing.
+    func shouldLog(_ messageLevel: LogLevel) -> Bool {
+        messageLevel != .off && messageLevel <= logLevel
     }
 }
