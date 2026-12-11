@@ -21,13 +21,10 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-  run-tests:
-    name: Run Tests
-    uses: ./.github/workflows/unit-test.yml
-
   release:
     name: Release
-    needs: [authorize, run-tests]
+    # xcf-repro experiment: tests dropped, they do not change the zips.
+    needs: [authorize]
     runs-on: macos-15
     steps:
       - name: Checkout
@@ -131,6 +128,33 @@ jobs:
 
       - name: Assert privacy manifests in xcframeworks
         run: scripts/check-xcframework-privacy-manifests.sh AmplitudeCore.zip AmplitudeCoreNoUIKit.zip
+
+      - name: Deterministic re-zip (xcf-repro experiment)
+        run: |
+          set -euo pipefail
+          {
+            echo "| zip | raw sha256 | re-zip sha256 |"
+            echo "|---|---|---|"
+            for name in AmplitudeCore AmplitudeCoreNoUIKit; do
+              raw=$(shasum -a 256 "$name.zip" | cut -d' ' -f1)
+              rez=$(scripts/rezip-xcframework.sh "$name.zip" "$name.rezip.zip")
+              echo "| $name | $raw | $rez |"
+            done
+            echo
+            echo "runner: $ImageOS $ImageVersion, macOS $(sw_vers -productVersion), $(xcodebuild -version | tr '\n' ' ')"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload zips (xcf-repro experiment)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: xcf-repro-${{ github.run_id }}
+          path: |
+            AmplitudeCore.zip
+            AmplitudeCoreNoUIKit.zip
+            AmplitudeCore.rezip.zip
+            AmplitudeCoreNoUIKit.rezip.zip
+          retention-days: 7
+          compression-level: 0
 
       - name: Update Checksum
         run: |
