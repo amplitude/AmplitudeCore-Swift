@@ -985,6 +985,34 @@ final class DiagnosticsStorageTests: XCTestCase {
         XCTAssertTrue(logContents.contains("after_deletion"))
     }
 
+    func testSessionDirectoryIsExcludedFromBackupAfterPersist() async throws {
+        await storage.setTag(name: "backup_tag", value: "backup_value")
+        await storage.persistIfNeeded()
+
+        let sessionDirectory = try sessionDirectoryURL(instanceName: testInstanceName,
+                                                       sessionStartAt: testTimestamp)
+        let values = try sessionDirectory.resourceValues(forKeys: [.isExcludedFromBackupKey])
+        XCTAssertEqual(values.isExcludedFromBackup, true)
+    }
+
+    func testRecreatedSessionDirectoryIsExcludedFromBackup() async throws {
+        await storage.setTag(name: "backup_tag", value: "backup_value")
+        await storage.persistIfNeeded()
+
+        let sessionDirectory = try sessionDirectoryURL(instanceName: testInstanceName,
+                                                       sessionStartAt: testTimestamp)
+        try FileManager.default.removeItem(at: sessionDirectory)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: sessionDirectory.path))
+
+        await storage.setTag(name: "backup_tag", value: "updated")
+        await storage.persistIfNeeded()
+
+        let recreatedDirectory = try sessionDirectoryURL(instanceName: testInstanceName,
+                                                         sessionStartAt: testTimestamp)
+        let values = try recreatedDirectory.resourceValues(forKeys: [.isExcludedFromBackupKey])
+        XCTAssertEqual(values.isExcludedFromBackup, true)
+    }
+
     // MARK: - Util
 
     private func sessionDirectoryURL(instanceName: String, sessionStartAt: TimeInterval) throws -> URL {

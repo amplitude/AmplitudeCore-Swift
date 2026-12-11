@@ -445,8 +445,20 @@ actor DiagnosticsStorage {
         try fileManager.createDirectory(at: directory,
                                         withIntermediateDirectories: true,
                                         attributes: nil)
+        excludeFromBackup(directory)
         storageDirectory = directory
         return directory
+    }
+
+    private func excludeFromBackup(_ directory: URL) {
+        // Application Support is backed up, so the session directory is excluded.
+        let current = try? directory.resourceValues(forKeys: [.isExcludedFromBackupKey])
+        guard current?.isExcludedFromBackup != true else { return }
+
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        var url = directory
+        try? url.setResourceValues(values)
     }
 
     private func tagsFileURL(in directory: URL) -> URL {
