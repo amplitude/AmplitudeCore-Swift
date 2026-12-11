@@ -190,7 +190,7 @@ public actor DiagnosticsClient: CoreDiagnostics {
         let payload = DiagnosticsPayload(tags: snapshot.tags,
                                          counters: snapshot.counters,
                                          histogram: histogramResults,
-                                         events: snapshot.events)
+                                         events: snapshot.events.map(Self.removingCrashImagePaths))
 
         guard let url = URL(string: self.serverUrl) else {
             self.logger.error(message: "DiagnosticsClient: Invalid server URL")
@@ -364,9 +364,24 @@ public actor DiagnosticsClient: CoreDiagnostics {
         CrashCatcher.register()
 
         if let crash = CrashCatcher.consumePreviousCrash() {
-            await increment(name: "analytics.crash")
-            let eventProperties = ["report": crash]
-            await recordEvent(name: "analytics.crash", properties: eventProperties)
+            await increment(name: Self.crashEventName)
+            let eventProperties = [Self.crashReportProperty: crash]
+            await recordEvent(name: Self.crashEventName, properties: eventProperties)
         }
+    }
+
+    private static let crashEventName = "analytics.crash"
+    private static let crashReportProperty = "report"
+
+    /// Older versions wrote full image paths into crash reports. A report can reach an upload from an older
+    /// version's crash file or from a crash event it persisted, so the paths are removed here.
+    static func removingCrashImagePaths(_ event: DiagnosticsEvent) -> DiagnosticsEvent {
+        guard event.eventName == crashEventName,
+              var properties = event.eventProperties,
+              let report = properties[crashReportProperty] as? String else {
+            return event
+        }
+        properties[crashReportProperty] = CrashCatcher.removingImagePaths(from: report)
+        return DiagnosticsEvent(eventName: event.eventName, time: event.time, eventProperties: properties)
     }
 }
