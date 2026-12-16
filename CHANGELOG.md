@@ -1,3 +1,11 @@
+## [1.6.4](https://github.com/amplitude/AmplitudeCore-Swift/compare/v1.6.3...v1.6.4) (2026-12-16)
+
+
+### Bug Fixes
+
+* correct OSLogger level filter and drop image paths from crash reports ([#140](https://github.com/amplitude/AmplitudeCore-Swift/issues/140)) ([0c9e500](https://github.com/amplitude/AmplitudeCore-Swift/commit/0c9e500e2d3df41d95e8f3639607d990457da779))
+* exclude the diagnostics session directory from backup ([#139](https://github.com/amplitude/AmplitudeCore-Swift/issues/139)) ([1c5c858](https://github.com/amplitude/AmplitudeCore-Swift/commit/1c5c8583bdf9183d02c64379e88aee0faa2842f1))
+
 ## [1.6.3](https://github.com/amplitude/AmplitudeCore-Swift/compare/v1.6.2...v1.6.3) (2026-12-10)
 
 
