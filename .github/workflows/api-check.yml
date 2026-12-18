@@ -9,6 +9,7 @@ on:
       - "Package.swift"
       - "Package@*.swift"
       - "scripts/api/**"
+      - "scripts/ci/**"
       - "api/**"
       - ".github/workflows/api-check.yml"
 
@@ -19,10 +20,16 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          fetch-depth: 0 # the baseline is the nearest release tag
 
       # Use the release toolchain to build and compare both interfaces.
       - name: Set Xcode 26.0
         run: sudo xcode-select -switch /Applications/Xcode_26.0.app
+
+      # A release PR's binary targets point at a release that doesn't exist yet; only the sources are built.
+      - name: Remove the binary targets
+        run: scripts/ci/remove-binary-targets.sh
 
       - name: API / ABI check vs latest release
         run: scripts/api/check.sh
