@@ -1,8 +1,10 @@
 #!/bin/bash
 # check.sh: fail if this checkout breaks the ABI or API of the latest AmplitudeCore release.
 #
-# Baseline:  the AmplitudeCore.zip that Package.swift's binaryTarget points at (the latest release), verified
-#            against the checksum recorded there.
+# Baseline:  the latest release, i.e. the nearest v* tag reachable from HEAD: the AmplitudeCore.zip that the
+#            tagged Package.swift points at, verified against the checksum recorded there. Not this checkout's
+#            Package.swift: on a release PR it points at a release that doesn't exist yet. Needs the tags
+#            (git fetch --tags).
 # Candidate: this checkout, built for one slice (generic iOS device) with BUILD_LIBRARY_FOR_DISTRIBUTION=YES.
 # Both are loaded from their .private.swiftinterface (public + @_spi + @usableFromInline declarations) by the
 # same swift-api-digester and compared twice:
@@ -18,9 +20,13 @@ work=.build/api
 mkdir -p "$work"
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
-ver=$(sed -nE 's#.*releases/download/v([0-9][^/]*)/AmplitudeCore\.zip.*#\1#p' Package.swift | head -1)
-sum=$(awk '/\/AmplitudeCore\.zip"/ {f=1; next} f && /checksum:/ {gsub(/.*checksum: *"|".*/, ""); print; exit}' Package.swift)
-[ -n "$ver" ] && [ -n "$sum" ] || fail "could not read the AmplitudeCore.zip binaryTarget from Package.swift"
+tag=$(git describe --tags --abbrev=0 --match 'v[0-9]*' HEAD 2> /dev/null) \
+  || fail "no release tag reachable from HEAD; run git fetch --tags (CI checks out with fetch-depth: 0)"
+manifest=$(git show "$tag:Package.swift")
+ver=$(sed -nE 's#.*releases/download/v([0-9][^/]*)/AmplitudeCore\.zip.*#\1#p' <<< "$manifest" | head -1)
+sum=$(awk '/\/AmplitudeCore\.zip"/ {f=1; next} f && /checksum:/ {gsub(/.*checksum: *"|".*/, ""); print; exit}' <<< "$manifest")
+[ -n "$ver" ] && [ -n "$sum" ] || fail "could not read the AmplitudeCore.zip binaryTarget from $tag:Package.swift"
+[ "v$ver" = "$tag" ] || fail "$tag:Package.swift points at v$ver, not at its own release"
 echo "baseline v$ver, $(xcodebuild -version | sed -n 1p)"  # sed reads all input; head would close the pipe early
 
 # 1. Baseline: the released ios-arm64 slice (cached per version).
