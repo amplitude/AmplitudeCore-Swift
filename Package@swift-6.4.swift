@@ -36,11 +36,11 @@ let package = Package(
             swiftSettings: [.swiftLanguageMode(.v5), .define("AMPLITUDE_DISABLE_UIKIT")]),
         .binaryTarget(
             name: "AmplitudeCoreFramework",
-            url: "https://github.com/amplitude/AmplitudeCore-Swift/releases/download/v9.9.9/AmplitudeCore.zip",
+            url: "https://github.com/amplitude/AmplitudeCore-Swift/releases/download/v1.6.4/AmplitudeCore.zip",
             checksum: "143e4ded36e25eb7c7998f833bd73449bc98c2c077fa0cfe79c77391eb121f83"),
        .binaryTarget(
            name: "AmplitudeCoreNoUIKitFramework",
-           url: "https://github.com/amplitude/AmplitudeCore-Swift/releases/download/v9.9.9/AmplitudeCoreNoUIKit.zip",
+           url: "https://github.com/amplitude/AmplitudeCore-Swift/releases/download/v1.6.4/AmplitudeCoreNoUIKit.zip",
            checksum: "8e1f3b9ff1b1328f26375744abe6737a0d7a3522ad9621cbb8adafeaa63212dc"),
         .testTarget(
             name: "AmplitudeCoreTests",
