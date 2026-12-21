@@ -10,6 +10,9 @@ const versionFiles = [
   { path: "Sources/AmplitudeCore/Constants.swift", pattern: sdkVersion, expectedMatches: 1 },
 ];
 
+// Served by GitHub Pages; Carthage resolves Core through it.
+const carthagePath = "docs/Carthage/AmplitudeCore.json";
+
 async function prepare(_pluginConfig, { cwd, nextRelease }) {
   const updates = [];
 
@@ -34,6 +37,12 @@ async function prepare(_pluginConfig, { cwd, nextRelease }) {
 
     updates.push({ file, updated });
   }
+
+  const carthageFile = resolve(cwd, carthagePath);
+  const carthage = JSON.parse(await readFile(carthageFile, "utf8"));
+  carthage[nextRelease.version] =
+    `https://github.com/amplitude/AmplitudeCore-Swift/releases/download/v${nextRelease.version}/AmplitudeCore.zip`;
+  updates.push({ file: carthageFile, updated: `${JSON.stringify(carthage, null, 2)}\n` });
 
   for (const { file, updated } of updates) {
     await writeFile(file, updated, "utf8");
