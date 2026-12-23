@@ -58,19 +58,19 @@ public extension CoreDiagnostics {
     }
 
     nonisolated func increment(name: String, size: Int = 1) {
-        Task.detached {
+        Task.detached(priority: .utility) {
             await self.increment(name: name, size: size)
         }
     }
 
     nonisolated func recordHistogram(name: String, value: Double) {
-        Task.detached {
+        Task.detached(priority: .utility) {
             await self.recordHistogram(name: name, value: value)
         }
     }
 
     nonisolated func recordEvent(name: String, properties: [String: any Sendable]? = nil) {
-        Task.detached {
+        Task.detached(priority: .utility) {
             await self.recordEvent(name: name, properties: properties)
         }
     }
