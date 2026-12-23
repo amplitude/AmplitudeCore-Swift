@@ -89,6 +89,9 @@ jobs:
       - name: Install required platform
         if: matrix.platform != 'macOS' && (matrix.runner == 'macos-26' || matrix.platform != 'iOS')
         run: sudo xcodebuild -downloadPlatform '${{ matrix.platform }}'
+      # A release PR's binary targets point at a release that doesn't exist yet; only the sources are built.
+      - name: Remove the binary targets
+        run: scripts/ci/remove-binary-targets.sh
       - name: ${{ matrix.platform }} Tests
         run: |
           case "${{ matrix.platform }}" in
@@ -126,3 +129,22 @@ jobs:
                 test
               ;;
           esac
+
+  unit-test-result:
+    name: Unit Test Result
+    needs: [unit-test]
+    # Runs even when a test job fails, because a skipped required check counts as passing.
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Require every test job to succeed
+        env:
+          UNIT_TEST: ${{ needs.unit-test.result }}
+        run: |
+          echo "unit-test: $UNIT_TEST"
+          if [[ "$UNIT_TEST" != success ]]; then
+            echo "::error::Every unit test job must succeed."
+            exit 1
+          fi
